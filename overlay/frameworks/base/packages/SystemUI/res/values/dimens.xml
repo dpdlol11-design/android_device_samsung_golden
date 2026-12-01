@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- GOLDEN_OPAQUE: solid notification shade background -->
+    <item name="scrim_behind_alpha" format="float" type="dimen">1.0</item>
+</resources>
