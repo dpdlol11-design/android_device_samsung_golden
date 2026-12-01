@@ -1,0 +1,34 @@
+From b30d7c1c9d226846bf0d8befac33df53196bada5 Mon Sep 17 00:00:00 2001
+From: Dan <dan@localhost>
+Date: Tue, 1 Dec 2026 01:30:58 +0100
+Subject: [PATCH] kernel.mk: only flatten modules from the module output dir
+
+Change-Id: I0c0a0ebf0b04d855017cf29824d7fabef3d4a898
+---
+ build/tasks/kernel.mk | 8 +++-----
+ 1 file changed, 3 insertions(+), 5 deletions(-)
+
+diff --git a/build/tasks/kernel.mk b/build/tasks/kernel.mk
+index 7d6cebe..3ad32e5 100644
+--- a/build/tasks/kernel.mk
++++ b/build/tasks/kernel.mk
+@@ -339,13 +339,11 @@ INSTALLED_KERNEL_MODULES: depmod-host
+ 	$(hide) if grep -q '^CONFIG_MODULES=y' $(KERNEL_CONFIG); then \
+ 			echo "Installing Kernel Modules"; \
+ 			$(MAKE) $(MAKE_FLAGS) -C $(KERNEL_SRC) O=$(KERNEL_OUT) ARCH=$(KERNEL_ARCH) $(KERNEL_CROSS_COMPILE) $(KERNEL_CLANG_TRIPLE) $(KERNEL_CC) INSTALL_MOD_PATH=../../$(KERNEL_MODULES_INSTALL) modules_install && \
+-			mofile=$$(find $(KERNEL_MODULES_OUT) -type f -name modules.order) && \
+-			mpath=$$(dirname $$mofile) && \
+-			for f in $$(find $$mpath/kernel -type f -name '*.ko'); do \
++			for f in $$(find $(KERNEL_MODULES_OUT) -mindepth 2 -type f -name '*.ko'); do \
+ 				$(KERNEL_TOOLCHAIN_PATH)strip --strip-unneeded $$f; \
+-				mv $$f $(KERNEL_MODULES_OUT); \
++				mv $$f $(KERNEL_MODULES_OUT)/; \
+ 			done && \
+-			rm -rf $$mpath && \
++			find $(KERNEL_MODULES_OUT) -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} + && \
+ 			mkdir -p $(KERNEL_DEPMOD_STAGING_DIR)/lib/modules/0.0/$(KERNEL_MODULE_MOUNTPOINT)/lib/modules && \
+ 			find $(KERNEL_MODULES_OUT) -name *.ko -exec cp {} $(KERNEL_DEPMOD_STAGING_DIR)/lib/modules/0.0/$(KERNEL_MODULE_MOUNTPOINT)/lib/modules \; && \
+ 			$(DEPMOD) -b $(KERNEL_DEPMOD_STAGING_DIR) 0.0 && \
+-- 
+2.25.1
+

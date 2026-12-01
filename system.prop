@@ -5,3 +5,5 @@ rild.libargs=-d /dev/ttyS0
 media.stagefright.legacyencoder=true
 media.stagefright.less-secure=true
 
+ro.bionic.ld.warning=0
+ro.hardware.audio.primary=wrapper

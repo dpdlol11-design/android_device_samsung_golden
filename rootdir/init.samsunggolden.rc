@@ -348,6 +348,11 @@ on early-boot
     write /sys/module/cm/parameters/enable_auto_pm 1
 
 on boot
+    # GOLDEN_WIFI_PERMS
+    chown wifi wifi /sys/module/dhd/parameters/firmware_path
+    chmod 0664 /sys/module/dhd/parameters/firmware_path
+    chown wifi wifi /sys/module/dhd/parameters/nvram_path
+    chmod 0664 /sys/module/dhd/parameters/nvram_path
 
     # debugfs
     mount debugfs /sys/kernel/debug /sys/kernel/debug
@@ -524,7 +529,7 @@ service usbid_init /system/bin/usbid_init.sh
 
 
 # We must to setup two different services for p2p and wpa supplicants on bcm4334
-service wpa_supplicant /system/bin/wpa_supplicant \
+service wpa_supplicant /vendor/bin/hw/wpa_supplicant \
     -iwlan0 -Dnl80211 -c/data/misc/wifi/wpa_supplicant.conf \
     -I/system/etc/wifi/wpa_supplicant_overlay.conf \
     -O/data/misc/wifi/sockets \
@@ -535,7 +540,7 @@ service wpa_supplicant /system/bin/wpa_supplicant \
     oneshot
 
 # We must to setup two different services for p2p and wpa supplicants on bcm4334
-service p2p_supplicant /system/bin/wpa_supplicant \
+service p2p_supplicant /vendor/bin/hw/wpa_supplicant \
     -iwlan0 -Dnl80211 -c/data/misc/wifi/wpa_supplicant.conf \
     -I/system/etc/wifi/wpa_supplicant_overlay.conf -N \
     -ip2p0 -Dnl80211 -c/data/misc/wifi/p2p_supplicant.conf \
