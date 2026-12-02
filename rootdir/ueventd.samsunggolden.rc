@@ -1,6 +1,6 @@
 # NMF CM devices
-/dev/cm_channel 0660 media mediacodec
-/dev/cm_control 0660 media mediacodec
+/dev/cm_channel 0660 media camera
+/dev/cm_control 0660 media camera
 /dev/cm_sia_trace 0444 media system
 /dev/cm_sva_trace 0444 media system
 
@@ -21,8 +21,8 @@
 /dev/alps_io 0660 root system
 
 # PWR QOS devices
-/dev/ape_opp 0660 media mediacodec
-/dev/ddr_opp 0660 media mediacodec
+/dev/ape_opp 0660 media camera
+/dev/ddr_opp 0660 media camera
 
 # hwmem driver
 /dev/hwmem 0666 media system
@@ -68,3 +68,7 @@
 /dev/mtp_usb              0660   root       mtp
 
 /dev/block/mmcblk0p19 0660 system system
+
+# GOLDEN_LEGACY_ADB
+/dev/android_adb          0660   adb        adb
+/dev/android_adb_enable   0660   adb        adb

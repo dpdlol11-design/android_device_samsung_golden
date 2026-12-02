@@ -47,6 +47,7 @@ TARGET_KERNEL_CROSS_COMPILE_PREFIX := arm-linux-androideabi-
 # Partitions
 BOARD_SYSTEMIMAGE_PARTITION_SIZE := 1258291200
 BOARD_USERDATAIMAGE_PARTITION_SIZE := 5064605696
+BOARD_CACHEIMAGE_PARTITION_SIZE := 209715200
 BOARD_BOOTIMAGE_PARTITION_SIZE := 16777216
 BOARD_RECOVERYIMAGE_PARTITION_SIZE := 16777216
 BOARD_FLASH_BLOCK_SIZE := 131072
@@ -213,4 +214,8 @@ TARGET_NEEDS_PLATFORM_TEXT_RELOCATIONS := true
 # GOLDEN_CAMERA_SHIM
 TARGET_LD_SHIM_LIBS := \
     /system/lib/hw/camera.vendor.montblanc.so|/system/lib/libcamera_shim.so \
-    /system/lib/hw/camera.vendor.montblanc.so|/system/lib/libjhead.so
+    /system/lib/hw/camera.vendor.montblanc.so|/system/lib/libjhead.so \
+    /system/lib/libsec-ril.so|/system/lib/libcamera_shim.so
+
+# GOLDEN_PIE_AUDIO
+USE_XML_AUDIO_POLICY_CONF := 0

@@ -1,0 +1,164 @@
+diff --git a/audio/libasound/Android.mk b/audio/libasound/Android.mk
+index 836904a..d339c1a 100644
+--- a/audio/libasound/Android.mk
++++ b/audio/libasound/Android.mk
+@@ -40,6 +40,7 @@ LOCAL_SRC_FILES := $(filter-out src/shmarea.c, $(LOCAL_SRC_FILES))
+ LOCAL_SHARED_LIBRARIES := \
+     libdl
+ 
++LOCAL_CFLAGS += -Wno-error # GOLDEN_NOWERROR
+ include $(BUILD_SHARED_LIBRARY)
+ 
+ endif
+diff --git a/display/b2r2lib/Android.mk b/display/b2r2lib/Android.mk
+index 234009b..c2545e5 100755
+--- a/display/b2r2lib/Android.mk
++++ b/display/b2r2lib/Android.mk
+@@ -29,4 +29,5 @@ LOCAL_MODULE := libblt_hw
+ 
+ LOCAL_MODULE_TAGS := optional
+ 
++LOCAL_CFLAGS += -Wno-error # GOLDEN_NOWERROR
+ include $(BUILD_SHARED_LIBRARY)
+diff --git a/display/libcopybit/Android.mk b/display/libcopybit/Android.mk
+index c5af855..efd361c 100644
+--- a/display/libcopybit/Android.mk
++++ b/display/libcopybit/Android.mk
+@@ -24,5 +24,5 @@ LOCAL_SHARED_LIBRARIES := liblog libblt_hw libhardware
+ LOCAL_SRC_FILES := copybit.c
+ LOCAL_MODULE := copybit.$(TARGET_BOARD_PLATFORM)
+ LOCAL_MODULE_TAGS := optional
+-LOCAL_CLANG := false
++LOCAL_CFLAGS += -Wno-error # GOLDEN_NOWERROR
+ include $(BUILD_SHARED_LIBRARY)
+diff --git a/display/libgralloc/Android.mk b/display/libgralloc/Android.mk
+index f5b23d8..16daac9 100644
+--- a/display/libgralloc/Android.mk
++++ b/display/libgralloc/Android.mk
+@@ -29,5 +29,5 @@ LOCAL_C_INCLUDES += $(LOCAL_PATH)/../b2r2lib/include/video/
+ LOCAL_MODULE := gralloc.$(TARGET_BOARD_PLATFORM)
+ LOCAL_MODULE_TAGS := optional
+ LOCAL_CFLAGS:= -DLOG_TAG=\"gralloc\"
+-LOCAL_CLANG := false
++LOCAL_CFLAGS += -Wno-error # GOLDEN_NOWERROR
+ include $(BUILD_SHARED_LIBRARY)
+diff --git a/display/libhwcomposer/Android.mk b/display/libhwcomposer/Android.mk
+index a763179..1b57f7c 100644
+--- a/display/libhwcomposer/Android.mk
++++ b/display/libhwcomposer/Android.mk
+@@ -24,5 +24,5 @@ LOCAL_SHARED_LIBRARIES := liblog libcutils libEGL libGLESv1_CM libhardware
+ LOCAL_SRC_FILES := hwcomposer.c vsync_monitor.c
+ LOCAL_MODULE := hwcomposer.$(TARGET_BOARD_PLATFORM)
+ LOCAL_MODULE_TAGS := optional
+-LOCAL_CLANG := false
++LOCAL_CFLAGS += -Wno-error # GOLDEN_NOWERROR
+ include $(BUILD_SHARED_LIBRARY)
+diff --git a/display/liblights/Android.mk b/display/liblights/Android.mk
+index a0b1fe7..a615486 100644
+--- a/display/liblights/Android.mk
++++ b/display/liblights/Android.mk
+@@ -35,4 +35,5 @@ LOCAL_MODULE := lights.montblanc
+ 
+ LOCAL_MODULE_TAGS := optional
+ 
++LOCAL_CFLAGS += -Wno-error # GOLDEN_NOWERROR
+ include $(BUILD_SHARED_LIBRARY)
+\ No newline at end of file
+diff --git a/media/libomxil-bellagio/Android.mk b/media/libomxil-bellagio/Android.mk
+index 96fbdfd..84350cc 100755
+--- a/media/libomxil-bellagio/Android.mk
++++ b/media/libomxil-bellagio/Android.mk
+@@ -41,4 +41,5 @@ LOCAL_SHARED_LIBRARIES := \
+    libdl \
+    liblog
+    
++LOCAL_CFLAGS += -Wno-error # GOLDEN_NOWERROR
+ include $(BUILD_SHARED_LIBRARY)
+diff --git a/media/libstelpcutils/Android.mk b/media/libstelpcutils/Android.mk
+index 8b43f6c..dbd6de1 100644
+--- a/media/libstelpcutils/Android.mk
++++ b/media/libstelpcutils/Android.mk
+@@ -22,5 +22,5 @@ LOCAL_SRC_FILES := \
+ 	stelp_log.c \
+ 	stelp_time.c \
+ 
+-LOCAL_CLANG := false
++LOCAL_CFLAGS += -Wno-error # GOLDEN_NOWERROR
+ include $(BUILD_SHARED_LIBRARY)
+diff --git a/media/libstelpcutils/stelp_fatal.c b/media/libstelpcutils/stelp_fatal.c
+index 3b2e4a1..4570bde 100644
+--- a/media/libstelpcutils/stelp_fatal.c
++++ b/media/libstelpcutils/stelp_fatal.c
+@@ -8,6 +8,8 @@
+ #define LOG_TAG "STE_SYSLOG_FATAL"
+ #include <linux_utils.h>
+ #include <unwind.h>
++#include <string.h>
++#include <stdio.h>
+ #include <pthread.h>
+ 
+ static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+@@ -38,7 +40,7 @@ static void __do_stelp_print_callstack_line(unsigned int addr)
+     LOGE("(debug callstack) unresolved %X\n", addr);
+ }
+ 
+-static _Unwind_Reason_Code trace_function(_Unwind_Context *context, void *arg)
++static _Unwind_Reason_Code trace_function(struct _Unwind_Context *context, void *arg __attribute__((unused)))
+ {
+    _Unwind_Word ip = _Unwind_GetIP(context);
+    if (ip) {
+diff --git a/media/libstelpcutils/stelp_log.c b/media/libstelpcutils/stelp_log.c
+index dbab0eb..5e4d8d7 100644
+--- a/media/libstelpcutils/stelp_log.c
++++ b/media/libstelpcutils/stelp_log.c
+@@ -273,7 +273,7 @@ void __do_stelp_syslog(int priority, const char *tag,int filtered,const char *fm
+         else {
+             offset=0;
+         }
+-        __android_log_print(priority, tag,tmpbuf+offset);
++        __android_log_print(priority, tag, "%s", tmpbuf+offset);
+     }
+ 
+ 
+diff --git a/media/omxcore_interface/Android.mk b/media/omxcore_interface/Android.mk
+index b000199..de5b671 100644
+--- a/media/omxcore_interface/Android.mk
++++ b/media/omxcore_interface/Android.mk
+@@ -22,5 +22,5 @@ LOCAL_SHARED_LIBRARIES := liblog libdl
+ LOCAL_SRC_FILES := ste_omxil_interface.cpp
+ LOCAL_MODULE := libste_omxil-interface
+ LOCAL_MODULE_TAGS := optional
+-LOCAL_CLANG := false
++LOCAL_CFLAGS += -Wno-error # GOLDEN_NOWERROR
+ include $(BUILD_SHARED_LIBRARY)
+diff --git a/nmf/CMUserProxy/Android.mk b/nmf/CMUserProxy/Android.mk
+index 7e92ec3..e6fd5c3 100644
+--- a/nmf/CMUserProxy/Android.mk
++++ b/nmf/CMUserProxy/Android.mk
+@@ -41,5 +41,5 @@ LOCAL_SRC_FILES := \
+ ##LOCAL_SRC_FILES := $(shell cd $(LOCAL_PATH) && find cm -name "*.cpp")
+ LOCAL_MODULE := libnmf
+ LOCAL_MODULE_TAGS := optional
+-LOCAL_CLANG := false
++LOCAL_CFLAGS += -Wno-error # GOLDEN_NOWERROR
+ include $(BUILD_SHARED_LIBRARY)
+diff --git a/power-old/Android.mk b/power-old/Android.mk
+index eca688c..5b67167 100644
+--- a/power-old/Android.mk
++++ b/power-old/Android.mk
+@@ -25,4 +25,5 @@ LOCAL_SRC_FILES := power.c
+ LOCAL_MODULE := power.$(TARGET_BOARD_PLATFORM)
+ 
+ LOCAL_MODULE_TAGS := optional
++LOCAL_CFLAGS += -Wno-error # GOLDEN_NOWERROR
+ include $(BUILD_SHARED_LIBRARY)
+diff --git a/ril/libsecril-client/Android.mk b/ril/libsecril-client/Android.mk
+index 2898bb2..89a07c2 100644
+--- a/ril/libsecril-client/Android.mk
++++ b/ril/libsecril-client/Android.mk
+@@ -26,4 +26,5 @@ endif
+ LOCAL_MODULE:= libsecril-client
+ LOCAL_PRELINK_MODULE := false
+ 
++LOCAL_CFLAGS += -Wno-error # GOLDEN_NOWERROR
+ include $(BUILD_SHARED_LIBRARY)

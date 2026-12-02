@@ -1,3 +1,4 @@
+#pragma GCC system_header
 /*
  * Copyright (C) 2008 The Android Open Source Project
  *

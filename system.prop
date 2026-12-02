@@ -7,3 +7,9 @@ media.stagefright.less-secure=true
 
 ro.bionic.ld.warning=0
 ro.hardware.audio.primary=wrapper
+ro.hardware.hwcomposer=golden
+# persist.logd.logpersistd=logcatd  (GOLDEN: off for normal use)
+ro.sys.sdcardfs=false
+# GOLDEN_NORIL: modem not working yet, don't wait for it
+ro.radio.noril=yes
+ro.hardware.sensors=goldenwrap

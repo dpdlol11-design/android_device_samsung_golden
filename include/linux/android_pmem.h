@@ -1,3 +1,4 @@
+#pragma GCC system_header
 /* include/linux/android_pmem.h
  *
  * Copyright (C) 2007 Google, Inc.

@@ -1,0 +1,104 @@
+diff --git a/libs/gui/BufferQueueProducer.cpp b/libs/gui/BufferQueueProducer.cpp
+index c96a2dd..8d3869a 100644
+--- a/libs/gui/BufferQueueProducer.cpp
++++ b/libs/gui/BufferQueueProducer.cpp
+@@ -14,6 +14,8 @@
+  * limitations under the License.
+  */
+ 
++#include <cutils/properties.h> // GOLDEN_FB3
++#include <string.h>
+ #include <inttypes.h>
+ 
+ #define LOG_TAG "BufferQueueProducer"
+@@ -94,6 +96,14 @@ status_t BufferQueueProducer::requestBuffer(int slot, sp<GraphicBuffer>* buf) {
+ 
+ status_t BufferQueueProducer::setMaxDequeuedBufferCount(
+         int maxDequeuedBuffers) {
++    // GOLDEN_FB3: the display has 3 real screen pages; keep the screen queue at 3 buffers
++    if (maxDequeuedBuffers > 2 && property_get_bool("persist.golden.fb3", false) &&
++            strstr(mCore->mConsumerName.string(), "FramebufferSurface") != NULL) {
++        ALOGW("GOLDEN_FB3: limiting %s to 2 dequeued buffers (asked %d)",
++              mCore->mConsumerName.string(), maxDequeuedBuffers);
++        maxDequeuedBuffers = 2;
++    }
++
+     ATRACE_CALL();
+     BQ_LOGV("setMaxDequeuedBufferCount: maxDequeuedBuffers = %d",
+             maxDequeuedBuffers);
+diff --git a/opengl/libs/EGL/eglApi.cpp b/opengl/libs/EGL/eglApi.cpp
+index 3312b03..973a109 100644
+--- a/opengl/libs/EGL/eglApi.cpp
++++ b/opengl/libs/EGL/eglApi.cpp
+@@ -724,6 +724,15 @@ EGLSurface eglCreateWindowSurface(  EGLDisplay dpy, EGLConfig config,
+         android_pixel_format format;
+         getNativePixelFormat(iDpy, cnx, config, &format);
+ 
++        // GOLDEN_FB_BGRA: keep BGRA if the consumer asked for it (U8500 framebuffer)
++        if (format == HAL_PIXEL_FORMAT_RGBA_8888) {
++            int windowFormat = 0;
++            if (window->query(window, NATIVE_WINDOW_FORMAT, &windowFormat) == 0 &&
++                windowFormat == HAL_PIXEL_FORMAT_BGRA_8888) {
++                format = static_cast<android_pixel_format>(HAL_PIXEL_FORMAT_BGRA_8888);
++            }
++        }
++
+         // now select correct colorspace and dataspace based on user's attribute list
+         EGLint colorSpace = EGL_UNKNOWN;
+         std::vector<EGLint> strippedAttribList;
+diff --git a/services/surfaceflinger/DisplayHardware/FramebufferSurface.cpp b/services/surfaceflinger/DisplayHardware/FramebufferSurface.cpp
+index e6d7834..cbe8a47 100644
+--- a/services/surfaceflinger/DisplayHardware/FramebufferSurface.cpp
++++ b/services/surfaceflinger/DisplayHardware/FramebufferSurface.cpp
+@@ -19,7 +19,9 @@
+ #undef LOG_TAG
+ #define LOG_TAG "FramebufferSurface"
+ 
++#include <cutils/properties.h> // GOLDEN_FB_PROPS
+ #include <errno.h>
++#include <unistd.h> // GOLDEN_FB_WAIT
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -71,6 +73,8 @@ FramebufferSurface::FramebufferSurface(HWComposer& hwc, int disp,
+     mConsumer->setConsumerUsageBits(GRALLOC_USAGE_HW_FB |
+                                        GRALLOC_USAGE_HW_RENDER |
+                                        GRALLOC_USAGE_HW_COMPOSER);
++    // GOLDEN_FB_BGRA: the U8500 MCDE framebuffer only scans out BGRA
++    mConsumer->setDefaultBufferFormat(HAL_PIXEL_FORMAT_BGRA_8888);
+     const auto& activeConfig = mHwc.getActiveConfig(disp);
+     mConsumer->setDefaultBufferSize(activeConfig->getWidth(),
+             activeConfig->getHeight());
+@@ -111,6 +115,32 @@ status_t FramebufferSurface::nextBuffer(uint32_t& outSlot,
+ 
+     BufferItem item;
+     status_t err = acquireBufferLocked(&item, 0);
++    // GOLDEN_FB_WAIT: Mali queues the frame asynchronously; give it a moment
++    int golden_try = 0;
++    const int golden_wait_ms = property_get_int32("persist.golden.fb_wait", 40); // GOLDEN_FB_PROPS
++    const int golden_heal_at = property_get_int32("persist.golden.fb_heal", 0);
++    for (; err == BufferQueue::NO_BUFFER_AVAILABLE && golden_try < golden_wait_ms; golden_try++) {
++        usleep(1000);
++        err = acquireBufferLocked(&item, 0);
++    }
++    if (golden_try >= golden_wait_ms) { // GOLDEN_FB_WAITLOG (timeouts only)
++        ALOGW("GOLDEN_FB_WAITLOG waited %d ms for Mali frame%s", golden_try,
++              err == BufferQueue::NO_BUFFER_AVAILABLE ? " (TIMEOUT, reused old frame)" : "");
++    }
++    { // GOLDEN_FB_HEAL: after a timeout one frame is stuck in the queue; catch up
++        static int golden_owed = 0;
++        if (err == BufferQueue::NO_BUFFER_AVAILABLE) {
++            if (golden_owed < 4) golden_owed++; // GOLDEN_FB_PIPE
++        } else if (err == NO_ERROR && golden_heal_at > 0 && golden_owed >= golden_heal_at) {
++            // the queue is behind: drop this stale frame and take the next one
++            // (only 2 frames may be held at once, so release first, then acquire)
++            releaseBufferLocked(item.mSlot, mSlots[item.mSlot].mGraphicBuffer); // GOLDEN_FB_FIX37B
++            golden_owed--;
++            err = acquireBufferLocked(&item, 0);
++            ALOGW("GOLDEN_FB_HEAL dropped one stale frame (next %s, owed now %d)",
++                  err == NO_ERROR ? "ok" : "not ready", golden_owed);
++        }
++    }
+     if (err == BufferQueue::NO_BUFFER_AVAILABLE) {
+         mHwcBufferCache.getHwcBuffer(mCurrentBufferSlot, mCurrentBuffer,
+                 &outSlot, &outBuffer);

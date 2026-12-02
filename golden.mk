@@ -403,3 +403,23 @@ PRODUCT_PACKAGES += libcamera_shim libjhead camera.montblanc
 
 # GOLDEN_TUNE
 PRODUCT_COPY_FILES += $(LOCAL_PATH)/configs/etc/golden_tune.sh:system/etc/golden_tune.sh
+
+# GOLDEN_HWC
+PRODUCT_PACKAGES += hwcomposer.golden
+
+# GOLDEN_ALLOCATOR
+PRODUCT_PACKAGES += \
+    android.hardware.graphics.allocator@2.0-impl
+
+# GOLDEN_PIE_WIFI
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/etc/wifi/wpa_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant_overlay.conf \
+    $(LOCAL_PATH)/configs/etc/wifi/p2p_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_overlay.conf
+
+# GOLDEN_SENSORS_SVC: sensor HAL as its own service (Android 9)
+PRODUCT_PACKAGES += \
+    android.hardware.sensors@1.0-impl \
+    android.hardware.sensors@1.0-service
+
+# GOLDEN_SENSORS_WRAP: v0 -> v1.3 sensors wrapper
+PRODUCT_PACKAGES += sensors.goldenwrap

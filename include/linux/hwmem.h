@@ -1,3 +1,4 @@
+#pragma GCC system_header
 /*
  * Copyright (C) ST-Ericsson SA 2010
  *

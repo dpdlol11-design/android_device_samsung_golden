@@ -1,0 +1,30 @@
+diff --git a/core/jni/fd_utils.cpp b/core/jni/fd_utils.cpp
+index 4ff1cacd..3ab78a0b 100644
+--- a/core/jni/fd_utils.cpp
++++ b/core/jni/fd_utils.cpp
+@@ -288,7 +288,11 @@ bool FileDescriptorInfo::ReopenOrDetach(std::string* error_msg) const {
+   // NOTE: This might happen if the file was unlinked after being opened.
+   // It's a common pattern in the case of temporary files and the like but
+   // we should not allow such usage from the zygote.
+-  const int new_fd = TEMP_FAILURE_RETRY(open(file_path.c_str(), open_flags));
++  int new_fd = TEMP_FAILURE_RETRY(open(file_path.c_str(), open_flags));
++  if (new_fd == -1 && file_path.find("trace_marker") != std::string::npos) {
++    // GOLDEN_TRACE_DEVNULL: old-kernel debugfs trace file not accessible here
++    new_fd = TEMP_FAILURE_RETRY(open("/dev/null", open_flags));
++  }
+ 
+   if (new_fd == -1) {
+     *error_msg = android::base::StringPrintf("Failed open(%s, %i): %s",
+diff --git a/services/core/java/com/android/server/display/DisplayPowerController.java b/services/core/java/com/android/server/display/DisplayPowerController.java
+index af425708..261d400f 100644
+--- a/services/core/java/com/android/server/display/DisplayPowerController.java
++++ b/services/core/java/com/android/server/display/DisplayPowerController.java
+@@ -482,7 +482,7 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             }
+         }
+ 
+-        mColorFadeEnabled = !ActivityManager.isLowRamDeviceStatic();
++        mColorFadeEnabled = false; // GOLDEN_NO_COLORFADE
+         mColorFadeFadesConfig = resources.getBoolean(
+                 com.android.internal.R.bool.config_animateScreenLights);
+ 

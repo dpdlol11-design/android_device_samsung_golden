@@ -108,10 +108,14 @@ struct w_dev {
 /* JB 4.1 input device bits = (Android 4.2+ bits without AUDIO_DEVICE_BIT_IN) << 16 */
 static uint32_t in_dev_to_legacy(uint32_t d)
 {
+    /* GOLDEN_SAMSUNG_INDEV: Samsung ANM input device bits (from the driver's own table) */
     if (d & 0x80000000u) {
-        if (d == 0xC0000000u) return 0x80000000u;   /* AUDIO_DEVICE_IN_DEFAULT */
-        return (d & 0xFFFFu) << 16;
+        uint32_t b = d & 0x7FFFFFFFu;
+        if (b & 0x10) return 0x400000;    /* WIRED_HEADSET        -> headset mic */
+        if (b & 0x08) return 0x200000;    /* BLUETOOTH_SCO_HEADSET -> BT in     */
+        return 0x100000;                  /* BUILTIN_MIC, BACK_MIC, default -> main mic */
     }
+    if (d == 0) return 0;
     return d;
 }
 
@@ -147,6 +151,20 @@ static int out_set_parameters(void *s, const char *kv)
 /* input routing values may arrive in the Android 4.2+ encoding: translate */
 static int in_set_parameters(void *s, const char *kv)
 {
+    if (0 && kv && strstr(kv, "input_source=")) { /* disabled in round 32 */
+        /* GOLDEN_FORCE_REROUTE: make the driver rebuild its mic list with the new source */
+        void *l0 = in_leg(s);
+        ((int (*)(void *, const char *))LF(l0, S(10)))(l0, "routing=0");
+    }
+    char golden_kv[512]; /* GOLDEN_CAMCORDER_SRC: camcorder (5) -> mic (1) */
+    if (kv && strlen(kv) < sizeof(golden_kv)) {
+        char *q;
+        strcpy(golden_kv, kv);
+        q = strstr(golden_kv, "input_source=5");
+        if (q && (q[14] < '0' || q[14] > '9')) q[13] = '1';
+        kv = golden_kv;
+    }
+
     void *l = in_leg(s);
     int (*f)(void *, const char *) = (int (*)(void *, const char *))LF(l, S(10));
     const char *r = kv ? strstr(kv, "routing=") : 0;

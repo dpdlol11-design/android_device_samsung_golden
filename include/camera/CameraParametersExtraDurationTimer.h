@@ -1,3 +1,4 @@
+#pragma GCC system_header
 #define CAMERA_PARAMETERS_EXTRA_C_DURATION_TIMER \
 \
 class DurationTimer { \

@@ -1,3 +1,4 @@
+#pragma GCC system_header
 /*
  * Copyright (C) 2014 The CyanogenMod Project
  *

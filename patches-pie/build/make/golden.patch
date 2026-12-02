@@ -1,0 +1,12 @@
+diff --git a/tools/releasetools/edify_generator.py b/tools/releasetools/edify_generator.py
+index c936343..3805b6d 100644
+--- a/tools/releasetools/edify_generator.py
++++ b/tools/releasetools/edify_generator.py
+@@ -151,6 +151,7 @@ class EdifyGenerator(object):
+            ' || abort("E%d: This package is for device: %s; ' +
+            'this device is " + getprop("ro.product.device") + ".");' +
+            ');') % (common.ErrorCode.DEVICE_MISMATCH, device)
++    cmd = cmd.replace('assert(', 'assert(getprop("ro.product.device") == "" || ', 1)  # GOLDEN_TWRP_EMPTY
+     self.script.append(self.WordWrap(cmd))
+ 
+   def AssertSomeBootloader(self, *bootloaders):

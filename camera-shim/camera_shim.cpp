@@ -194,3 +194,12 @@ __attribute__((constructor)) static void camera_shim_init() {
     (void)GraphicBufferAllocator::get();
     ALOGI("camera shim loaded");
 }
+
+/* ---------- GOLDEN_RIL_COMPAT: libsec-ril.so uses the old unsigned-short char16_t mangling ---------- */
+#include <binder/Parcel.h>
+__attribute__((visibility("default"))) status_t jb_parcel_writeString16(
+        Parcel* parcel, const char16_t* str, size_t len)
+        __asm__("_ZN7android6Parcel13writeString16EPKtj");
+status_t jb_parcel_writeString16(Parcel* parcel, const char16_t* str, size_t len) {
+    return parcel->writeString16(str, len);
+}
