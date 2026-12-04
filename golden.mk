@@ -99,6 +99,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/rootdir/init.samsunggolden.rc:root/init.samsunggolden.rc \
     $(LOCAL_PATH)/rootdir/ueventd.samsunggolden.rc:root/ueventd.samsunggolden.rc \
     $(LOCAL_PATH)/rootdir/fstab.samsunggolden:root/fstab.samsunggolden \
+    $(LOCAL_PATH)/rootdir/fstab.firststage:$(TARGET_COPY_OUT_RAMDISK)/fstab.samsunggolden \
     $(LOCAL_PATH)/rootdir/init.ste.rc:root/init.ste.rc \
     $(LOCAL_PATH)/rootdir/init.samsunggolden.usb.rc:root/init.samsunggolden.usb.rc
 #    $(LOCAL_PATH)/rootdir/lpm.rc:root/lpm.rc
@@ -106,8 +107,8 @@ PRODUCT_COPY_FILES += \
 # Recovery ramdisk, libraries and modules.
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/recovery/rootdir/init.recovery.samsungcodina.rc:root/init.recovery.samsungcodina.rc \
-    $(LOCAL_PATH)/recovery/rootdir/etc/recovery.fstab:recovery/root/etc/recovery.fstab \
-    $(LOCAL_PATH)/recovery/rootdir/etc/twrp.fstab:recovery/root/etc/twrp.fstab \
+    $(LOCAL_PATH)/recovery/rootdir/etc/recovery.fstab:recovery/root/system/etc/recovery.fstab \
+    $(LOCAL_PATH)/recovery/rootdir/etc/twrp.fstab:recovery/root/system/etc/twrp.fstab \
     $(LOCAL_PATH)/recovery/rootdir/sbin/libkeyutils.so:recovery/root/sbin/libkeyutils.so \
     $(LOCAL_PATH)/recovery/rootdir/sbin/libsec_km.so:recovery/root/sbin/libsec_km.so \
     $(LOCAL_PATH)/recovery/rootdir/sbin/libsec_ecryptfs.so:recovery/root/sbin/libsec_ecryptfs.so 
@@ -423,3 +424,88 @@ PRODUCT_PACKAGES += \
 
 # GOLDEN_SENSORS_WRAP: v0 -> v1.3 sensors wrapper
 PRODUCT_PACKAGES += sensors.goldenwrap
+
+# GOLDEN_R: debug logger
+PRODUCT_COPY_FILES +=
+
+# GOLDEN_R: Android 11 needs the EGL driver name
+PRODUCT_PROPERTY_OVERRIDES += \
+    ro.hardware.egl=mali
+
+# GOLDEN_R: Android 11 audio HAL service (wraps our legacy audio.primary HAL)
+PRODUCT_PACKAGES += \
+    android.hardware.audio.service \
+    android.hardware.audio@6.0-impl \
+    android.hardware.audio.effect@6.0-impl
+
+# GOLDEN_R: SurfaceFlinger config service
+PRODUCT_PACKAGES += \
+    android.hardware.configstore@1.1-service
+
+# GOLDEN_R_HWC: Android 11 display composer service (+ gralloc HIDL wrappers)
+PRODUCT_PACKAGES += \
+    android.hardware.graphics.composer@2.1-impl \
+    android.hardware.graphics.allocator@2.0-impl \
+    android.hardware.graphics.mapper@2.0-impl
+
+# GOLDEN_R_HWC_IMPL: composer library loaded inside SurfaceFlinger
+PRODUCT_PACKAGES += android.hardware.graphics.composer@2.1-impl-golden
+
+# GOLDEN_R_HEALTH: battery/charger info service required by Android 11
+PRODUCT_PACKAGES += \
+    android.hardware.health@2.1-impl \
+    android.hardware.health@2.1-service
+
+# GOLDEN_R_NOJIT: ART JIT needs memfd_create (Linux 3.17+)
+PRODUCT_PROPERTY_OVERRIDES += \
+    dalvik.vm.usejit=false
+
+# GOLDEN_R_C2BLOB: no ION on this kernel - Codec2 uses gralloc blob buffers
+PRODUCT_PROPERTY_OVERRIDES += \
+    debug.stagefright.c2-poolmask=786432
+
+# GOLDEN_R_AUDIO_XML: Android 11 audio policy configuration
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/audio/audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_configuration.xml \
+    frameworks/av/services/audiopolicy/config/a2dp_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/a2dp_audio_policy_configuration.xml \
+    frameworks/av/services/audiopolicy/config/usb_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/usb_audio_policy_configuration.xml \
+    frameworks/av/services/audiopolicy/config/r_submix_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/r_submix_audio_policy_configuration.xml \
+    frameworks/av/services/audiopolicy/config/audio_policy_volumes.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_volumes.xml \
+    frameworks/av/services/audiopolicy/config/default_volume_tables.xml:$(TARGET_COPY_OUT_VENDOR)/etc/default_volume_tables.xml
+
+# GOLDEN_R_OMX: use OMX codecs (Codec2 needs ION memory this kernel lacks)
+PRODUCT_PROPERTY_OVERRIDES += \
+    debug.stagefright.ccodec=0
+
+# GOLDEN_R_SPEED: no JIT on this kernel -> compile apps fully (speed) instead of interpreting
+PRODUCT_PROPERTY_OVERRIDES += \
+    pm.dexopt.install=speed \
+    pm.dexopt.install-fast=speed \
+    pm.dexopt.install-bulk=speed \
+    pm.dexopt.bg-dexopt=speed \
+    pm.dexopt.shared=speed \
+    dalvik.vm.dex2oat-threads=2
+
+# GOLDEN_R_LOWRAM: Android 11 on ~820 MB RAM -> Android Go style low-RAM mode
+PRODUCT_PROPERTY_OVERRIDES += \
+    ro.config.low_ram=true
+
+# GOLDEN_R_SPEEDAPPS: no JIT on this kernel -> most-used apps compiled fully at build time
+PRODUCT_DEXPREOPT_SPEED_APPS += \
+    SystemUI \
+    TrebuchetQuickStep \
+    Settings \
+    LatinIME \
+    Dialer \
+    messaging \
+    Contacts
+
+# GOLDEN_R_NOBUFAGE: Mali-400 driver reports wrong buffer age -> old frame content shows
+PRODUCT_PROPERTY_OVERRIDES += \
+    debug.hwui.use_buffer_age=false \
+    debug.hwui.use_partial_updates=false
+
+# GOLDEN_R_WIFIONLY: release 1 without SIM/modem (remove for SIM support)
+PRODUCT_PROPERTY_OVERRIDES += \
+    ro.radio.noril=yes \
+    ro.audio.flinger_standbytime_ms=10000

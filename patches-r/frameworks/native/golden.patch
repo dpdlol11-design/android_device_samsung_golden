@@ -1,0 +1,161 @@
+diff --git a/libs/gui/BufferQueueProducer.cpp b/libs/gui/BufferQueueProducer.cpp
+index a7cf39a..8a821aa 100644
+--- a/libs/gui/BufferQueueProducer.cpp
++++ b/libs/gui/BufferQueueProducer.cpp
+@@ -14,6 +14,8 @@
+  * limitations under the License.
+  */
+ 
++#include <cutils/properties.h> // GOLDEN_FB3
++#include <string.h>
+ #include <inttypes.h>
+ 
+ #define LOG_TAG "BufferQueueProducer"
+@@ -119,6 +121,13 @@ status_t BufferQueueProducer::requestBuffer(int slot, sp<GraphicBuffer>* buf) {
+ 
+ status_t BufferQueueProducer::setMaxDequeuedBufferCount(
+         int maxDequeuedBuffers) {
++    // GOLDEN_FB3: optional - keep the screen queue at 3 buffers (persist.golden.fb3)
++    if (maxDequeuedBuffers > 2 && property_get_bool("persist.golden.fb3", false) &&
++            strstr(mCore->mConsumerName.string(), "FramebufferSurface") != NULL) {
++        ALOGW("GOLDEN_FB3: limiting %s to 2 dequeued buffers (asked %d)",
++              mCore->mConsumerName.string(), maxDequeuedBuffers);
++        maxDequeuedBuffers = 2;
++    }
+     ATRACE_CALL();
+     BQ_LOGV("setMaxDequeuedBufferCount: maxDequeuedBuffers = %d",
+             maxDequeuedBuffers);
+diff --git a/libs/renderengine/gl/GLESRenderEngine.cpp b/libs/renderengine/gl/GLESRenderEngine.cpp
+index 0285c2f..21bd8b4 100644
+--- a/libs/renderengine/gl/GLESRenderEngine.cpp
++++ b/libs/renderengine/gl/GLESRenderEngine.cpp
+@@ -243,6 +243,27 @@ std::unique_ptr<GLESRenderEngine> GLESRenderEngine::create(const RenderEngineCre
+                                        Protection::UNPROTECTED);
+ 
+     // if can't create a GL context, we can only abort.
++    if (ctxt == EGL_NO_CONTEXT) {  // GOLDEN_R_CTX GOLDEN_R_CTX2: Mali-400 - find a real ES2 config
++        ALOGE("GOLDEN: eglCreateContext failed (0x%x) for config %p, searching an ES2 config",
++              eglGetError(), config);
++        const EGLint goldenCfgAttrs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
++                                         EGL_SURFACE_TYPE, EGL_WINDOW_BIT | EGL_PBUFFER_BIT,
++                                         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
++                                         EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
++        EGLConfig goldenCfgs[64];
++        EGLint goldenN = 0;
++        if (!eglChooseConfig(display, goldenCfgAttrs, goldenCfgs, 64, &goldenN)) {
++            ALOGE("GOLDEN: eglChooseConfig failed (0x%x)", eglGetError());
++            goldenN = 0;
++        }
++        const EGLint goldenCtxAttrs[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
++        for (EGLint i = 0; i < goldenN && ctxt == EGL_NO_CONTEXT; i++) {
++            ctxt = eglCreateContext(display, goldenCfgs[i], EGL_NO_CONTEXT, goldenCtxAttrs);
++            ALOGE("GOLDEN: config %d/%d %p -> %s (0x%x)", i + 1, goldenN, goldenCfgs[i],
++                  ctxt == EGL_NO_CONTEXT ? "failed" : "OK", eglGetError());
++            if (ctxt != EGL_NO_CONTEXT) config = goldenCfgs[i];
++        }
++    }
+     LOG_ALWAYS_FATAL_IF(ctxt == EGL_NO_CONTEXT, "EGLContext creation failed");
+ 
+     EGLSurface dummy = EGL_NO_SURFACE;
+diff --git a/opengl/libs/EGL/egl_platform_entries.cpp b/opengl/libs/EGL/egl_platform_entries.cpp
+index b68a7cd..09ef935 100644
+--- a/opengl/libs/EGL/egl_platform_entries.cpp
++++ b/opengl/libs/EGL/egl_platform_entries.cpp
+@@ -730,6 +730,15 @@ EGLSurface eglCreateWindowSurfaceTmpl(egl_display_ptr dp, egl_connection_t* cnx,
+     android_pixel_format format;
+     getNativePixelFormat(iDpy, cnx, config, &format);
+ 
++        // GOLDEN_FB_BGRA: keep BGRA if the consumer asked for it (U8500 framebuffer)
++        if (format == HAL_PIXEL_FORMAT_RGBA_8888) {
++            int windowFormat = 0;
++            if (window->query(window, NATIVE_WINDOW_FORMAT, &windowFormat) == 0 &&
++                windowFormat == HAL_PIXEL_FORMAT_BGRA_8888) {
++                format = static_cast<android_pixel_format>(HAL_PIXEL_FORMAT_BGRA_8888);
++            }
++        }
++
+     // now select correct colorspace and dataspace based on user's attribute list
+     EGLint colorSpace = EGL_UNKNOWN;
+     std::vector<AttrType> strippedAttribList;
+diff --git a/services/surfaceflinger/CompositionEngine/src/RenderSurface.cpp b/services/surfaceflinger/CompositionEngine/src/RenderSurface.cpp
+index 2773fd3..fac2e2a 100644
+--- a/services/surfaceflinger/CompositionEngine/src/RenderSurface.cpp
++++ b/services/surfaceflinger/CompositionEngine/src/RenderSurface.cpp
+@@ -79,7 +79,7 @@ void RenderSurface::initialize() {
+ 
+     int status = native_window_api_connect(window, NATIVE_WINDOW_API_EGL);
+     ALOGE_IF(status != NO_ERROR, "Unable to connect BQ producer: %d", status);
+-    status = native_window_set_buffers_format(window, HAL_PIXEL_FORMAT_RGBA_8888);
++    status = native_window_set_buffers_format(window, HAL_PIXEL_FORMAT_BGRA_8888 /* GOLDEN_FB_BGRA */);
+     ALOGE_IF(status != NO_ERROR, "Unable to set BQ format to RGBA888: %d", status);
+     status = native_window_set_usage(window, GRALLOC_USAGE_HW_RENDER);
+     ALOGE_IF(status != NO_ERROR, "Unable to set BQ usage bits for GPU rendering: %d", status);
+diff --git a/services/surfaceflinger/DisplayHardware/ComposerHal.cpp b/services/surfaceflinger/DisplayHardware/ComposerHal.cpp
+index a3f1b52..0b08585 100644
+--- a/services/surfaceflinger/DisplayHardware/ComposerHal.cpp
++++ b/services/surfaceflinger/DisplayHardware/ComposerHal.cpp
+@@ -175,6 +175,10 @@ Composer::Composer(const std::string& serviceName)
+       mIsUsingVrComposer(serviceName == std::string("vr"))
+ {
+     mComposer = V2_1::IComposer::getService(serviceName);
++    if (mComposer == nullptr) {  // GOLDEN_R_HWC_STUB: U8500 - composer must run in-process
++        ALOGW("GOLDEN: composer service not found, loading it inside SurfaceFlinger");
++        mComposer = V2_1::IComposer::getService(serviceName, true /* getStub */);
++    }
+ 
+     if (mComposer == nullptr) {
+         LOG_ALWAYS_FATAL("failed to get hwcomposer service");
+diff --git a/services/surfaceflinger/DisplayHardware/FramebufferSurface.cpp b/services/surfaceflinger/DisplayHardware/FramebufferSurface.cpp
+index 4c3b3e5..86d2233 100644
+--- a/services/surfaceflinger/DisplayHardware/FramebufferSurface.cpp
++++ b/services/surfaceflinger/DisplayHardware/FramebufferSurface.cpp
+@@ -23,7 +23,9 @@
+ #undef LOG_TAG
+ #define LOG_TAG "FramebufferSurface"
+ 
++#include <cutils/properties.h> // GOLDEN_FB_PROPS
+ #include <errno.h>
++#include <unistd.h> // GOLDEN_FB_WAIT
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -83,6 +85,8 @@ FramebufferSurface::FramebufferSurface(HWComposer& hwc, DisplayId displayId,
+     mConsumer->setDefaultBufferSize(limitedSize.width, limitedSize.height);
+     mConsumer->setMaxAcquiredBufferCount(
+             SurfaceFlinger::maxFrameBufferAcquiredBuffers - 1);
++    // GOLDEN_FB_BGRA: the U8500 MCDE framebuffer only scans out BGRA
++    mConsumer->setDefaultBufferFormat(HAL_PIXEL_FORMAT_BGRA_8888);
+ }
+ 
+ void FramebufferSurface::resizeBuffers(uint32_t width, uint32_t height) {
+@@ -119,6 +123,30 @@ status_t FramebufferSurface::nextBuffer(uint32_t& outSlot,
+ 
+     BufferItem item;
+     status_t err = acquireBufferLocked(&item, 0);
++    // GOLDEN_FB_WAIT: Mali queues the frame asynchronously; give it a moment
++    int golden_try = 0;
++    const int golden_wait_ms = property_get_int32("persist.golden.fb_wait", 40); // GOLDEN_FB_PROPS
++    const int golden_heal_at = property_get_int32("persist.golden.fb_heal", 0);
++    for (; err == BufferQueue::NO_BUFFER_AVAILABLE && golden_try < golden_wait_ms; golden_try++) {
++        usleep(1000);
++        err = acquireBufferLocked(&item, 0);
++    }
++    if (golden_try >= golden_wait_ms) { // GOLDEN_FB_WAITLOG (timeouts only)
++        ALOGW("GOLDEN_FB_WAITLOG waited %d ms for Mali frame%s", golden_try,
++              err == BufferQueue::NO_BUFFER_AVAILABLE ? " (TIMEOUT, reused old frame)" : "");
++    }
++    { // GOLDEN_FB_HEAL: after a timeout one frame is stuck in the queue; catch up
++        static int golden_owed = 0;
++        if (err == BufferQueue::NO_BUFFER_AVAILABLE) {
++            if (golden_owed < 4) golden_owed++; // GOLDEN_FB_PIPE
++        } else if (err == NO_ERROR && golden_heal_at > 0 && golden_owed >= golden_heal_at) {
++            releaseBufferLocked(item.mSlot, mSlots[item.mSlot].mGraphicBuffer); // GOLDEN_FB_FIX37B
++            golden_owed--;
++            err = acquireBufferLocked(&item, 0);
++            ALOGW("GOLDEN_FB_HEAL dropped one stale frame (next %s, owed now %d)",
++                  err == NO_ERROR ? "ok" : "not ready", golden_owed);
++        }
++    }
+     if (err == BufferQueue::NO_BUFFER_AVAILABLE) {
+         mHwcBufferCache.getHwcBuffer(mCurrentBufferSlot, mCurrentBuffer, &outSlot, &outBuffer);
+         return NO_ERROR;

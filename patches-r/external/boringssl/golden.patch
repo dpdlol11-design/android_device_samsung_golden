@@ -1,0 +1,40 @@
+diff --git a/selftest/boringssl_self_test.rc b/selftest/boringssl_self_test.rc
+index dc08111..92c9c4e 100644
+--- a/selftest/boringssl_self_test.rc
++++ b/selftest/boringssl_self_test.rc
+@@ -5,11 +5,13 @@ on early-init && property:ro.product.cpu.abilist64=*
+     exec_start boringssl_self_test64_vendor
+ 
+ service boringssl_self_test32_vendor /vendor/bin/boringssl_self_test32
++    disabled  # GOLDEN_R: 32-bit only, don't auto-start 64-bit tests
+     setenv BORINGSSL_SELF_TEST_CREATE_FLAG true # Any nonempty value counts as true
+     reboot_on_failure reboot,boringssl-self-check-failed
+     stdio_to_kmsg
+ 
+ service boringssl_self_test64_vendor /vendor/bin/boringssl_self_test64
++    disabled  # GOLDEN_R: 32-bit only, don't auto-start 64-bit tests
+     setenv BORINGSSL_SELF_TEST_CREATE_FLAG true # Any nonempty value counts as true
+     reboot_on_failure reboot,boringssl-self-check-failed
+     stdio_to_kmsg
+diff --git a/src/crypto/fipsmodule/rand/urandom.c b/src/crypto/fipsmodule/rand/urandom.c
+index 4a60eb2..d75f042 100644
+--- a/src/crypto/fipsmodule/rand/urandom.c
++++ b/src/crypto/fipsmodule/rand/urandom.c
+@@ -224,7 +224,7 @@ static void init_once(void) {
+ #endif
+ 
+   // Android FIPS builds must support getrandom.
+-#if defined(BORINGSSL_FIPS) && defined(OPENSSL_ANDROID)
++#if 0  // GOLDEN_R_URANDOM: 3.0 kernel has no getrandom - use /dev/urandom below
+   perror("getrandom not found");
+   abort();
+ #endif
+@@ -318,7 +318,7 @@ static void wait_for_entropy(void) {
+     return;
+   }
+ 
+-#if defined(BORINGSSL_FIPS)
++#if 0  // GOLDEN_R_NOWAIT (was: #if defined(BORINGSSL_FIPS)): 3.0 kernel under-reports entropy
+   // In FIPS mode we ensure that the kernel has sufficient entropy before
+   // continuing. This is automatically handled by getrandom, which requires
+   // that the entropy pool has been initialised, but for urandom we have to

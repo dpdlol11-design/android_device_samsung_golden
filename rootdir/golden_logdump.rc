@@ -1,0 +1,9 @@
+# GOLDEN_R: debug logger - saves the full Android log to /data (readable from TWRP)
+service golden_logdump /system/bin/logcat -b all -v threadtime -f /data/golden_logcat.txt -r 4096 -n 3
+    user root
+    group root log
+    disabled
+    oneshot
+
+on post-fs-data
+    start golden_logdump

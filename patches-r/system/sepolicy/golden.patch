@@ -1,0 +1,13 @@
+diff --git a/private/file_contexts b/private/file_contexts
+index 9620b75..a784c18 100644
+--- a/private/file_contexts
++++ b/private/file_contexts
+@@ -676,6 +676,8 @@
+ # efs files
+ #
+ /efs(/.*)?		u:object_r:efs_file:s0
++# GOLDEN_R: U8500 modem filesystem
++/modemfs(/.*)?		u:object_r:efs_file:s0
+ 
+ #############################
+ # Cache files

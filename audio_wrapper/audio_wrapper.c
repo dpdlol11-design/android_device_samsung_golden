@@ -216,14 +216,31 @@ DFWD0(adev_init_check, L_INIT_CHECK, int)
 static int adev_set_voice_volume(void *d, float v) { void *l = DLEG(d); return ((int (*)(void *, float))LF(l, L_SET_VOICE_VOL))(l, v); }
 static int adev_set_master_volume(void *d, float v) { void *l = DLEG(d); return ((int (*)(void *, float))LF(l, L_SET_MASTER_VOL))(l, v); }
 static int adev_get_master_volume(void *d, float *v) { (void)d; (void)v; return -38; /* blob stub returns 0 without a value */ }
-static int adev_set_mode(void *d, int m) { void *l = DLEG(d); return ((int (*)(void *, int))LF(l, L_SET_MODE))(l, m); }
-static int adev_set_mic_mute(void *d, int st) { void *l = DLEG(d); return ((int (*)(void *, int))LF(l, L_SET_MIC_MUTE))(l, st); }
+/* GOLDEN_R_MICMUTE: remember mode + mic mute; the driver only needs mute in a call */
+static int g_golden_mode = 0;
+static int g_golden_mic_mute = 0;
+static int adev_set_mode(void *d, int m)
+{
+    void *l = DLEG(d); int r;
+    g_golden_mode = m;
+    r = ((int (*)(void *, int))LF(l, L_SET_MODE))(l, m);
+    if (m == 2 /* AUDIO_MODE_IN_CALL */ && g_golden_mic_mute)
+        ((int (*)(void *, int))LF(l, L_SET_MIC_MUTE))(l, 1);
+    return r;
+}
+static int adev_set_mic_mute(void *d, int st)
+{
+    void *l = DLEG(d);
+    g_golden_mic_mute = st ? 1 : 0;
+    if (g_golden_mode != 2 /* AUDIO_MODE_IN_CALL */)
+        return 0;   /* outside calls the driver would wait 20 s for the modem */
+    return ((int (*)(void *, int))LF(l, L_SET_MIC_MUTE))(l, st);
+}
 static int adev_get_mic_mute(const void *d, int *st)
 {
-    void *l = DLEG(d); unsigned char b = 0; int r;
-    r = ((int (*)(void *, unsigned char *))LF(l, L_GET_MIC_MUTE))(l, &b);
-    *(unsigned char *)st = b;   /* bool* in the real prototype */
-    return r;
+    (void)d;
+    *(unsigned char *)st = (unsigned char)g_golden_mic_mute;   /* bool* in the real prototype */
+    return 0;
 }
 static int adev_set_parameters(void *d, const char *kv) { void *l = DLEG(d); return ((int (*)(void *, const char *))LF(l, L_SET_PARAMS))(l, kv); }
 static char *adev_get_parameters(const void *d, const char *k) { void *l = DLEG(d); return ((char *(*)(void *, const char *))LF(l, L_GET_PARAMS))(l, k); }

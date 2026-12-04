@@ -1,0 +1,17 @@
+diff --git a/transport/HidlBinderSupport.cpp b/transport/HidlBinderSupport.cpp
+index b48b460..2536a92 100644
+--- a/transport/HidlBinderSupport.cpp
++++ b/transport/HidlBinderSupport.cpp
+@@ -282,8 +282,10 @@ void configureBinderRpcThreadpool(size_t maxThreads, bool callerWillJoin) {
+ }
+ 
+ void joinBinderRpcThreadpool() {
+-    LOG_ALWAYS_FATAL_IF(!gThreadPoolConfigured,
+-                        "HIDL joinRpcThreadpool without calling configureRpcThreadPool.");
++    if (!gThreadPoolConfigured) {  // GOLDEN_R_HIDLPOOL: old blobs (rild) never configure it
++        ALOGW("HIDL joinRpcThreadpool without configureRpcThreadPool - using 1 thread");
++        configureBinderRpcThreadpool(1, true /* callerWillJoin */);
++    }
+     IPCThreadState::self()->joinThreadPool();
+ }
+ 

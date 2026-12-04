@@ -1,0 +1,12 @@
+diff --git a/wait_for_keymaster.rc b/wait_for_keymaster.rc
+index 9e83a93..b6e154e 100644
+--- a/wait_for_keymaster.rc
++++ b/wait_for_keymaster.rc
+@@ -1,4 +1,7 @@
+ service wait_for_keymaster /system/bin/wait_for_keymaster
++    # GOLDEN_R_WFK: run once at boot, never auto-restart
++    oneshot
++    disabled
+     user root
+     group root system
+     priority -20

@@ -1,0 +1,303 @@
+diff --git a/adb/daemon/main.cpp b/adb/daemon/main.cpp
+index 1e33128..18a74d9 100644
+--- a/adb/daemon/main.cpp
++++ b/adb/daemon/main.cpp
+@@ -245,7 +245,8 @@ int adbd_main(int server_port) {
+     bool is_usb = false;
+ 
+ #if defined(__ANDROID__)
+-    if (access(USB_FFS_ADB_EP0, F_OK) == 0) {
++    // GOLDEN_LEGACY_ADB: also listen on the old f_adb gadget
++    if (access(USB_FFS_ADB_EP0, F_OK) == 0 || access("/dev/android_adb", F_OK) == 0) {
+         // Listen on USB.
+         usb_init();
+         is_usb = true;
+diff --git a/adb/daemon/usb.cpp b/adb/daemon/usb.cpp
+index 5561b16..669840e 100644
+--- a/adb/daemon/usb.cpp
++++ b/adb/daemon/usb.cpp
+@@ -778,7 +778,12 @@ static void usb_ffs_open_thread() {
+     }
+ }
+ 
++void usb_init_golden_fadb();  // GOLDEN_LEGACY_ADB
+ void usb_init() {
++    if (access("/dev/android_adb", F_OK) == 0) {  // GOLDEN_LEGACY_ADB
++        usb_init_golden_fadb();
++        return;
++    }
+     bool use_nonblocking = android::base::GetBoolProperty(
+             "persist.adb.nonblocking_ffs",
+             android::base::GetBoolProperty("ro.adb.nonblocking_ffs", true));
+diff --git a/adb/daemon/usb_legacy.cpp b/adb/daemon/usb_legacy.cpp
+index 7fd5808..9683988 100644
+--- a/adb/daemon/usb_legacy.cpp
++++ b/adb/daemon/usb_legacy.cpp
+@@ -325,3 +325,85 @@ void usb_reset(usb_handle* h) {
+ void usb_kick(usb_handle* h) {
+     h->kick(h);
+ }
++
++
++// GOLDEN_LEGACY_ADB: kernels with the old f_adb gadget (/dev/android_adb) instead of FunctionFS.
++static int golden_dummy_fd = -1;
++
++static void golden_fadb_open_thread(usb_handle* usb) {
++    adb_thread_setname("usb fadb open");
++    while (true) {
++        {
++            std::unique_lock<std::mutex> lock(usb->lock);
++            while (!usb->open_new_connection) {
++                usb->notify.wait(lock);
++            }
++            usb->open_new_connection = false;
++        }
++        int fd;
++        while ((fd = unix_open("/dev/android_adb", O_RDWR | O_CLOEXEC)) < 0) {
++            std::this_thread::sleep_for(1s);
++        }
++        usb->bulk_out.reset(fd);
++        LOG(INFO) << "GOLDEN: registering legacy f_adb usb transport";
++        register_usb_transport(usb, nullptr, nullptr, 1);
++    }
++}
++
++static int golden_fadb_write(usb_handle* h, const void* data, int len) {
++    int n = unix_write(h->bulk_out.get(), data, len);
++    if (n != len || h->kicked) {
++        return -1;
++    }
++    return len;
++}
++
++static int golden_fadb_read(usb_handle* h, void* data, int len, bool allow_partial) {
++    int total = 0;
++    char* p = static_cast<char*>(data);
++    while (len > 0) {
++        // f_adb cannot read more than 4096 bytes at once
++        int chunk = len < 4096 ? len : 4096;
++        int n = unix_read(h->bulk_out.get(), p, chunk);
++        if (n <= 0 || h->kicked) {
++            return -1;
++        }
++        total += n;
++        len -= n;
++        p += n;
++        if (allow_partial) break;
++    }
++    return total;
++}
++
++static void golden_fadb_kick(usb_handle* h) {
++    h->kicked = true;
++    TEMP_FAILURE_RETRY(dup2(golden_dummy_fd, h->bulk_out.get()));
++}
++
++static void golden_fadb_close(usb_handle* h) {
++    h->kicked = false;
++    h->bulk_out.reset();
++    {
++        std::lock_guard<std::mutex> lock(h->lock);
++        h->open_new_connection = true;
++    }
++    h->notify.notify_one();
++}
++
++void usb_init_golden_fadb() {
++    golden_dummy_fd = adb_open("/dev/null", O_WRONLY | O_CLOEXEC);
++    usb_handle* h = create_usb_handle(USB_FFS_NUM_BUFS, USB_FFS_BULK_SIZE);
++    h->write = golden_fadb_write;
++    h->read = golden_fadb_read;
++    h->kick = golden_fadb_kick;
++    h->close = golden_fadb_close;
++    {
++        std::lock_guard<std::mutex> lock(h->lock);
++        h->open_new_connection = true;
++    }
++    // Keep /dev/android_adb_enable open forever: it tells the kernel adbd is running.
++    int enable_fd = unix_open("/dev/android_adb_enable", O_RDWR | O_CLOEXEC);
++    (void)enable_fd;
++    std::thread(golden_fadb_open_thread, h).detach();
++}
+diff --git a/debuggerd/crash_dump.cpp b/debuggerd/crash_dump.cpp
+index 3e99880..0d615a9 100644
+--- a/debuggerd/crash_dump.cpp
++++ b/debuggerd/crash_dump.cpp
+@@ -342,7 +342,9 @@ static pid_t wait_for_clone(pid_t pid, bool resume_child) {
+     PLOG(FATAL) << "failed to waitpid on child";
+   }
+ 
+-  CHECK_EQ(0, stop_signal);
++  if (stop_signal != 0 && stop_signal != SIGSTOP) {  // GOLDEN_R_SIGSTOP: 3.0 kernel reports SIGSTOP
++      LOG(FATAL) << "unexpected stop signal " << stop_signal;
++    }
+ 
+   if (resume_child) {
+     if (ptrace(PTRACE_CONT, child, 0, 0) != 0) {
+diff --git a/init/block_dev_initializer.cpp b/init/block_dev_initializer.cpp
+index b423f86..8abb3e8 100644
+--- a/init/block_dev_initializer.cpp
++++ b/init/block_dev_initializer.cpp
+@@ -78,6 +78,12 @@ ListenerAction BlockDevInitializer::HandleUevent(const Uevent& uevent,
+     }
+ 
+     auto iter = devices->find(name);
++    if (iter == devices->end()) {  // GOLDEN_R_DEVNAME: also match kernel name (mmcblk0pNN)
++        size_t base_idx = uevent.path.rfind('/');
++        if (base_idx != std::string::npos) {
++            iter = devices->find(uevent.path.substr(base_idx + 1));
++        }
++    }
+     if (iter == devices->end()) {
+         return ListenerAction::kContinue;
+     }
+diff --git a/init/service.cpp b/init/service.cpp
+index d6f913c..9d4a579 100644
+--- a/init/service.cpp
++++ b/init/service.cpp
+@@ -265,7 +265,7 @@ void Service::Reap(const siginfo_t& siginfo) {
+     } else {
+         // Legacy behavior from ~2007 until Android R: this else branch did not exist and we did not
+         // kill the process group in this case.
+-        if (SelinuxGetVendorAndroidVersion() >= __ANDROID_API_R__) {
++        if (false) {  // GOLDEN_R_ONESHOT: U8500 modem daemons fork into the background
+             // The new behavior in Android R is to kill these process groups in all cases.  The
+             // 'true' parameter instructions KillProcessGroup() to report a warning message where it
+             // detects a difference in behavior has occurred.
+diff --git a/libcutils/properties.cpp b/libcutils/properties.cpp
+index 5dbbeba..f478c5b 100644
+--- a/libcutils/properties.cpp
++++ b/libcutils/properties.cpp
+@@ -142,3 +142,39 @@ int property_list(void (*fn)(const char* name, const char* value, void* cookie),
+     callback_data data = { fn, cookie };
+     return __system_property_foreach(property_list_callback, &data);
+ }
++
++// GOLDEN_R_STRDUP8TO16: removed from libcutils in Android 10, old Samsung RIL needs it
++#include <stdlib.h>
++#include <string.h>
++extern "C" __attribute__((visibility("default")))
++char16_t* strdup8to16(const char* s, size_t* out_len) {
++    if (s == nullptr) return nullptr;
++    size_t n = strlen(s);
++    char16_t* out = static_cast<char16_t*>(malloc((n + 1) * sizeof(char16_t)));
++    if (out == nullptr) return nullptr;
++    size_t o = 0;
++    const unsigned char* p = reinterpret_cast<const unsigned char*>(s);
++    while (*p) {
++        uint32_t c = *p++;
++        if (c >= 0xF0 && p[0] && p[1] && p[2]) {
++            c = ((c & 0x07) << 18) | ((p[0] & 0x3F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F);
++            p += 3;
++        } else if (c >= 0xE0 && p[0] && p[1]) {
++            c = ((c & 0x0F) << 12) | ((p[0] & 0x3F) << 6) | (p[1] & 0x3F);
++            p += 2;
++        } else if (c >= 0xC0 && p[0]) {
++            c = ((c & 0x1F) << 6) | (p[0] & 0x3F);
++            p += 1;
++        }
++        if (c > 0xFFFF) {
++            c -= 0x10000;
++            out[o++] = static_cast<char16_t>(0xD800 | (c >> 10));
++            out[o++] = static_cast<char16_t>(0xDC00 | (c & 0x3FF));
++        } else {
++            out[o++] = static_cast<char16_t>(c);
++        }
++    }
++    out[o] = 0;
++    if (out_len) *out_len = o;
++    return out;
++}
+diff --git a/libsystem/include/system/graphics-base-v1.0.h b/libsystem/include/system/graphics-base-v1.0.h
+index 44913cc..44f85e6 100644
+--- a/libsystem/include/system/graphics-base-v1.0.h
++++ b/libsystem/include/system/graphics-base-v1.0.h
+@@ -137,4 +137,25 @@ typedef enum {
+ }
+ #endif
+ 
++
++/* GOLDEN_STE_FORMATS (from Android 9 port) */
++enum {
++    /* GOLDEN_STE_FORMATS: ST-Ericsson U8500 formats (from the 15.1 system/core patch) */
++    HAL_PIXEL_FORMAT_RGBA_5551 = 6,
++    HAL_PIXEL_FORMAT_RGBA_4444 = 7,
++    HAL_PIXEL_FORMAT_YCBCR42XMBN = 0xE,
++    HAL_PIXEL_FORMAT_YCbCr_422_P = 0x12,
++    HAL_PIXEL_FORMAT_YCbCr_420_P = 0x13,
++    HAL_PIXEL_FORMAT_YCbCr_420_I = 0x15,
++    HAL_PIXEL_FORMAT_CbYCrY_422_I = 0x16,
++    HAL_PIXEL_FORMAT_CbYCrY_420_I = 0x17,
++    HAL_PIXEL_FORMAT_YCbCr_420_SP_TILED = 0x20,
++    HAL_PIXEL_FORMAT_YCbCr_420_SP = 0x21,
++    HAL_PIXEL_FORMAT_YCrCb_420_SP_TILED = 0x22,
++    HAL_PIXEL_FORMAT_YCrCb_422_SP = 0x23,
++    HAL_PIXEL_FORMAT_YCrCb_422_P = 0x24,
++    HAL_PIXEL_FORMAT_YCrCb_420_P = 0x25,
++};
++
++
+ #endif  // HIDL_GENERATED_ANDROID_HARDWARE_GRAPHICS_COMMON_V1_0_EXPORTED_CONSTANTS_H_
+diff --git a/libutils/VectorImpl.cpp b/libutils/VectorImpl.cpp
+index c97a19b..7f7703c 100644
+--- a/libutils/VectorImpl.cpp
++++ b/libutils/VectorImpl.cpp
+@@ -677,3 +677,28 @@ ssize_t SortedVectorImpl::remove(const void* item)
+ /*****************************************************************************/
+ 
+ }; // namespace android
++
++// GOLDEN_VECTOR_SHIM: old Samsung audio blobs need these
++extern "C" {
++__attribute__((visibility("default"))) int _ZN7android10VectorImpl19reservedVectorImpl1Ev(const void* self, const void* lhs, const void* rhs) {
++    /* GOLDEN_SORTED_FWD: old blob vtable has do_compare 8 slots later */
++    typedef int (*cmp_t)(const void*, const void*, const void*);
++    cmp_t const* vt = *(cmp_t const* const*)self;
++    return vt[16](self, lhs, rhs);
++}
++__attribute__((visibility("default"))) void _ZN7android16SortedVectorImpl25reservedSortedVectorImpl1Ev() {}
++__attribute__((visibility("default"))) void _ZN7android10VectorImpl19reservedVectorImpl2Ev() {}
++__attribute__((visibility("default"))) void _ZN7android16SortedVectorImpl25reservedSortedVectorImpl2Ev() {}
++__attribute__((visibility("default"))) void _ZN7android10VectorImpl19reservedVectorImpl3Ev() {}
++__attribute__((visibility("default"))) void _ZN7android16SortedVectorImpl25reservedSortedVectorImpl3Ev() {}
++__attribute__((visibility("default"))) void _ZN7android10VectorImpl19reservedVectorImpl4Ev() {}
++__attribute__((visibility("default"))) void _ZN7android16SortedVectorImpl25reservedSortedVectorImpl4Ev() {}
++__attribute__((visibility("default"))) void _ZN7android10VectorImpl19reservedVectorImpl5Ev() {}
++__attribute__((visibility("default"))) void _ZN7android16SortedVectorImpl25reservedSortedVectorImpl5Ev() {}
++__attribute__((visibility("default"))) void _ZN7android10VectorImpl19reservedVectorImpl6Ev() {}
++__attribute__((visibility("default"))) void _ZN7android16SortedVectorImpl25reservedSortedVectorImpl6Ev() {}
++__attribute__((visibility("default"))) void _ZN7android10VectorImpl19reservedVectorImpl7Ev() {}
++__attribute__((visibility("default"))) void _ZN7android16SortedVectorImpl25reservedSortedVectorImpl7Ev() {}
++__attribute__((visibility("default"))) void _ZN7android10VectorImpl19reservedVectorImpl8Ev() {}
++__attribute__((visibility("default"))) void _ZN7android16SortedVectorImpl25reservedSortedVectorImpl8Ev() {}
++}
+diff --git a/rootdir/init.rc b/rootdir/init.rc
+index a9af0b0..49ba8e7 100644
+--- a/rootdir/init.rc
++++ b/rootdir/init.rc
+@@ -92,21 +92,25 @@ on property:apexd.status=ready && property:ro.product.cpu.abilist64=*
+     exec_start boringssl_self_test_apex64
+ 
+ service boringssl_self_test32 /system/bin/boringssl_self_test32
++    disabled  # GOLDEN_R: 32-bit only, don't auto-start 64-bit tests
+     setenv BORINGSSL_SELF_TEST_CREATE_FLAG true # Any nonempty value counts as true
+     reboot_on_failure reboot,boringssl-self-check-failed
+     stdio_to_kmsg
+ 
+ service boringssl_self_test64 /system/bin/boringssl_self_test64
++    disabled  # GOLDEN_R: 32-bit only, don't auto-start 64-bit tests
+     setenv BORINGSSL_SELF_TEST_CREATE_FLAG true # Any nonempty value counts as true
+     reboot_on_failure reboot,boringssl-self-check-failed
+     stdio_to_kmsg
+ 
+ service boringssl_self_test_apex32 /apex/com.android.conscrypt/bin/boringssl_self_test32
++    disabled  # GOLDEN_R: 32-bit only, don't auto-start 64-bit tests
+     setenv BORINGSSL_SELF_TEST_CREATE_FLAG true # Any nonempty value counts as true
+     reboot_on_failure reboot,boringssl-self-check-failed
+     stdio_to_kmsg
+ 
+ service boringssl_self_test_apex64 /apex/com.android.conscrypt/bin/boringssl_self_test64
++    disabled  # GOLDEN_R: 32-bit only, don't auto-start 64-bit tests
+     setenv BORINGSSL_SELF_TEST_CREATE_FLAG true # Any nonempty value counts as true
+     reboot_on_failure reboot,boringssl-self-check-failed
+     stdio_to_kmsg

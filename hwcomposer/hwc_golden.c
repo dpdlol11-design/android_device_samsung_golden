@@ -16,6 +16,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
+#include <linux/fb.h>
 
 #include <log/log.h>
 #include <hardware/hardware.h>
@@ -153,9 +155,20 @@ static int hwc_eventControl(hwc_composer_device_1_t *dev, int dpy, int event, in
 
 static int hwc_blank(hwc_composer_device_1_t *dev, int dpy, int blank)
 {
-    /* Same as the ST-Ericsson HWC: the panel is switched by the kernel's
-     * early-suspend path, not by the composer. */
-    (void)dev; (void)dpy; (void)blank;
+    /* GOLDEN_R_BLANK: Android 11 expects the composer to switch the panel off/on */
+    (void)dev;
+    if (dpy != HWC_DISPLAY_PRIMARY)
+        return 0;
+    int fd = open("/dev/graphics/fb0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        ALOGW("blank(%d): cannot open fb0: %s", blank, strerror(errno));
+        return 0;
+    }
+    if (ioctl(fd, FBIOBLANK, blank ? FB_BLANK_POWERDOWN : FB_BLANK_UNBLANK) < 0)
+        ALOGW("blank(%d): FBIOBLANK failed: %s", blank, strerror(errno));
+    else
+        ALOGI("panel %s", blank ? "off" : "on");
+    close(fd);
     return 0;
 }
 

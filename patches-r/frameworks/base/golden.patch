@@ -1,0 +1,57 @@
+diff --git a/core/jni/fd_utils.cpp b/core/jni/fd_utils.cpp
+index 49d75dc3..36571ad3 100644
+--- a/core/jni/fd_utils.cpp
++++ b/core/jni/fd_utils.cpp
+@@ -338,7 +338,11 @@ void FileDescriptorInfo::ReopenOrDetach(fail_fn_t fail_fn) const {
+   // NOTE: This might happen if the file was unlinked after being opened.
+   // It's a common pattern in the case of temporary files and the like but
+   // we should not allow such usage from the zygote.
+-  const int new_fd = TEMP_FAILURE_RETRY(open(file_path.c_str(), open_flags));
++  int new_fd = TEMP_FAILURE_RETRY(open(file_path.c_str(), open_flags));
++  if (new_fd == -1 && file_path.find("trace_marker") != std::string::npos) {
++    // GOLDEN_TRACE_DEVNULL: old-kernel debugfs trace file not accessible here
++    new_fd = TEMP_FAILURE_RETRY(open("/dev/null", open_flags));
++  }
+ 
+   if (new_fd == -1) {
+     fail_fn(android::base::StringPrintf("Failed open(%s, %i): %s",
+diff --git a/services/core/java/com/android/server/display/DisplayPowerController.java b/services/core/java/com/android/server/display/DisplayPowerController.java
+index f77f0e30..0d9f57a8 100644
+--- a/services/core/java/com/android/server/display/DisplayPowerController.java
++++ b/services/core/java/com/android/server/display/DisplayPowerController.java
+@@ -533,7 +533,7 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             }
+         }
+ 
+-        mColorFadeEnabled = !ActivityManager.isLowRamDeviceStatic();
++        mColorFadeEnabled = false; // GOLDEN_NO_COLORFADE
+         mColorFadeFadesConfig = resources.getBoolean(
+                 com.android.internal.R.bool.config_animateScreenLights);
+ 
+diff --git a/services/core/jni/com_android_server_power_PowerManagerService.cpp b/services/core/jni/com_android_server_power_PowerManagerService.cpp
+index 61d53351..b2a44625 100644
+--- a/services/core/jni/com_android_server_power_PowerManagerService.cpp
++++ b/services/core/jni/com_android_server_power_PowerManagerService.cpp
+@@ -18,6 +18,8 @@
+ 
+ //#define LOG_NDEBUG 0
+ 
++#include <fcntl.h>
++#include <unistd.h>
+ #include <android/hardware/power/1.1/IPower.h>
+ #include <android/hardware/power/Boost.h>
+ #include <android/hardware/power/IPower.h>
+@@ -562,6 +564,13 @@ static void nativeSetInteractive(JNIEnv* /* env */, jclass /* clazz */, jboolean
+ }
+ 
+ static void nativeSetAutoSuspend(JNIEnv* /* env */, jclass /* clazz */, jboolean enable) {
++    if (!enable) { // GOLDEN_EARLYSUSPEND: earlysuspend kernel needs "on" to switch the display back on
++        int golden_fd = TEMP_FAILURE_RETRY(open("/sys/power/state", O_WRONLY | O_CLOEXEC));
++        if (golden_fd >= 0) {
++            TEMP_FAILURE_RETRY(write(golden_fd, "on", 2));
++            close(golden_fd);
++        }
++    }
+     if (enable) {
+         android::base::Timer t;
+         enableAutoSuspend();

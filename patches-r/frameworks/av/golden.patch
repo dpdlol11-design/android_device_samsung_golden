@@ -1,0 +1,202 @@
+diff --git a/media/codec2/vndk/C2AllocatorIon.cpp b/media/codec2/vndk/C2AllocatorIon.cpp
+index 9410ce9..243c7cd 100644
+--- a/media/codec2/vndk/C2AllocatorIon.cpp
++++ b/media/codec2/vndk/C2AllocatorIon.cpp
+@@ -495,6 +495,7 @@ std::shared_ptr<const C2Allocator::Traits> C2AllocatorIon::getTraits() const {
+ 
+ void C2AllocatorIon::setUsageMapper(
+         const UsageMapperFn &mapper, uint64_t minUsage, uint64_t maxUsage, uint64_t blockSize) {
++    if (mInit != C2_OK) return;  // GOLDEN_R_NOION: no /dev/ion on the U8500 kernel
+     std::lock_guard<std::mutex> lock(mUsageMapperLock);
+     mUsageMapperCache.clear();
+     mUsageMapperLru.clear();
+diff --git a/media/libstagefright/ACodec.cpp b/media/libstagefright/ACodec.cpp
+index 4a3b32f..6677f4f 100644
+--- a/media/libstagefright/ACodec.cpp
++++ b/media/libstagefright/ACodec.cpp
+@@ -884,6 +884,18 @@ status_t ACodec::allocateBuffersOnPort(OMX_U32 portIndex) {
+         if (err == OK) {
+             const IOMX::PortMode &mode = mPortMode[portIndex];
+             size_t bufSize = def.nBufferSize;
++            // GOLDEN_ENC_INBUF: ST encoder reports a tiny input buffer; make room for a full frame
++            if (portIndex == kPortIndexInput && mIsEncoder && def.eDomain == OMX_PortDomainVideo) {
++                size_t w = def.format.video.nStride > 0 ? (size_t) def.format.video.nStride
++                                                         : (size_t) def.format.video.nFrameWidth;
++                size_t h = def.format.video.nSliceHeight > 0 ? (size_t) def.format.video.nSliceHeight
++                                                              : (size_t) def.format.video.nFrameHeight;
++                size_t need = w * h * 3 / 2;
++                if (bufSize < need) {
++                    ALOGW("GOLDEN_ENC_INBUF input buffer %zu -> %zu", bufSize, need);
++                    bufSize = need;
++                }
++            }
+             // Always allocate VideoNativeMetadata if using ANWBuffer.
+             // OMX might use gralloc source internally, but we don't share
+             // metadata buffer with OMX, OMX has its own headers.
+diff --git a/media/libstagefright/CameraSource.cpp b/media/libstagefright/CameraSource.cpp
+index be3fde8..2a5e09e 100644
+--- a/media/libstagefright/CameraSource.cpp
++++ b/media/libstagefright/CameraSource.cpp
+@@ -14,6 +14,12 @@
+  * limitations under the License.
+  */
+ 
++#include <dlfcn.h> // GOLDEN_GRALLOC_COPY
++#include <errno.h>
++#include <stdio.h>
++#include <string.h>
++#include <set>
++#include <vector>
+ #include <inttypes.h>
+ 
+ //#define LOG_NDEBUG 0
+@@ -44,6 +50,81 @@
+ 
+ namespace android {
+ 
++// ===== GOLDEN_GRALLOC_COPY: turn ST-Ericsson gralloc metadata frames into real YUV data =====
++struct golden_hw_module {
++    uint32_t tag; uint16_t mav; uint16_t hav;
++    const char *id; const char *name; const char *author;
++    void *methods; void *dso; uint32_t reserved[32 - 7];
++};
++struct golden_gralloc {
++    golden_hw_module common;
++    int (*registerBuffer)(const golden_gralloc *, const void *);
++    int (*unregisterBuffer)(const golden_gralloc *, const void *);
++    int (*lock)(const golden_gralloc *, const void *, int, int, int, int, int, void **);
++    int (*unlock)(const golden_gralloc *, const void *);
++};
++static Mutex gGoldenLock;
++static sp<MemoryHeapBase> gGoldenHeap;
++static size_t gGoldenFrameSize = 0;
++static std::vector<sp<IMemory> > gGoldenFree;
++static std::set<IMemory *> gGoldenUsed;
++static const golden_gralloc *gGoldenGralloc = NULL;
++
++// returns 0 = not a gralloc metadata frame, 1 = copied into *out, 2 = drop this frame
++static int goldenCopyFrame(const sp<IMemory> &data, int w, int h, sp<IMemory> *out) {
++    if (data == NULL || data->size() != 12 || w <= 0 || h <= 0) return 0;
++    const uint32_t *m = (const uint32_t *) data->unsecurePointer();
++    if (m == NULL || m[0] != 1) return 0;
++    const int *handle = (const int *) (uintptr_t) m[1];
++    if (handle == NULL || handle[0] != 12 /* sizeof(native_handle_t) */) {
++        ALOGE("GOLDEN: bad gralloc handle %p", handle);
++        return 2;
++    }
++    Mutex::Autolock l(gGoldenLock);
++    if (gGoldenGralloc == NULL) {
++        void *lib = dlopen("libhardware.so", RTLD_NOW);
++        typedef int (*get_module_t)(const char *, const void **);
++        get_module_t get = lib ? (get_module_t) dlsym(lib, "hw_get_module") : NULL;
++        const void *mod = NULL;
++        if (get == NULL || get("gralloc", &mod) != 0 || mod == NULL) {
++            ALOGE("GOLDEN: cannot load gralloc module");
++            return 2;
++        }
++        gGoldenGralloc = (const golden_gralloc *) mod;
++    }
++    size_t fs = (size_t) w * h * 3 / 2;
++    if (gGoldenHeap == NULL || gGoldenFrameSize != fs) {
++        if (!gGoldenUsed.empty()) return 2;
++        gGoldenFree.clear();
++        gGoldenHeap = new MemoryHeapBase(fs * 6, 0, "golden-video");
++        gGoldenFrameSize = fs;
++        for (int i = 0; i < 6; i++) gGoldenFree.push_back(new MemoryBase(gGoldenHeap, i * fs, fs));
++    }
++    if (gGoldenFree.empty()) return 2;
++    void *src = NULL;
++    if (gGoldenGralloc->lock(gGoldenGralloc, handle, 0x3 /* SW_READ_OFTEN */, 0, 0, w, h, &src) != 0 || src == NULL) {
++        ALOGE("GOLDEN: gralloc lock failed");
++        return 2;
++    }
++    sp<IMemory> f = gGoldenFree.back();
++    gGoldenFree.pop_back();
++    memcpy(f->unsecurePointer(), src, fs);
++    gGoldenGralloc->unlock(gGoldenGralloc, handle);
++    gGoldenUsed.insert(f.get());
++    *out = f;
++    return 1;
++}
++
++static bool goldenReturnFrame(const sp<IMemory> &frame) {
++    Mutex::Autolock l(gGoldenLock);
++    std::set<IMemory *>::iterator it = gGoldenUsed.find(frame.get());
++    if (it == gGoldenUsed.end()) return false;
++    gGoldenUsed.erase(it);
++    gGoldenFree.push_back(frame);
++    return true;
++}
++// ===== end GOLDEN_GRALLOC_COPY =====
++
+ static const int64_t CAMERA_SOURCE_TIMEOUT_NS = 3000000000LL;
+ 
+ struct CameraSourceListener : public CameraListener {
+@@ -166,6 +247,11 @@ static int32_t getColorFormat(const char* colorFormat) {
+         return OMX_QCOM_COLOR_FormatYVU420SemiPlanar;
+     }
+ 
++    // GOLDEN_YUV420MB: ST-Ericsson camera video format
++    if (!strcmp(colorFormat, "yuv420mb")) {
++        return property_get_int32("persist.golden.venc_fmt", 0x7FA00000); // GOLDEN_VENC_FMT
++    }
++
+     ALOGE("Uknown color format (%s), please add it to "
+          "CameraSource::getColorFormat", colorFormat);
+ 
+@@ -685,7 +771,7 @@ status_t CameraSource::initWithCameraAccess(
+ 
+     // By default, store real data in video buffers.
+     mVideoBufferMode = hardware::ICamera::VIDEO_BUFFER_MODE_DATA_CALLBACK_YUV;
+-    if (storeMetaDataInVideoBuffers) {
++    if (false && storeMetaDataInVideoBuffers) { // GOLDEN_NO_METADATA
+         if (OK == mCamera->setVideoBufferMode(hardware::ICamera::VIDEO_BUFFER_MODE_BUFFER_QUEUE)) {
+             mVideoBufferMode = hardware::ICamera::VIDEO_BUFFER_MODE_BUFFER_QUEUE;
+         } else if (OK == mCamera->setVideoBufferMode(
+@@ -949,6 +1035,8 @@ status_t CameraSource::reset() {
+ }
+ 
+ void CameraSource::releaseRecordingFrame(const sp<IMemory>& frame) {
++    if (goldenReturnFrame(frame)) return; // GOLDEN_GRALLOC_COPY
++
+     ALOGV("releaseRecordingFrame");
+ 
+     if (mVideoBufferMode == hardware::ICamera::VIDEO_BUFFER_MODE_BUFFER_QUEUE) {
+@@ -1197,8 +1285,19 @@ bool CameraSource::shouldSkipFrameLocked(int64_t timestampUs) {
+     return false;
+ }
+ 
++
++
++
+ void CameraSource::dataCallbackTimestamp(int64_t timestampUs,
+         int32_t msgType __unused, const sp<IMemory> &data) {
++    { // GOLDEN_GRALLOC_COPY
++        sp<IMemory> goldenFrame;
++        int r = goldenCopyFrame(data, mVideoSize.width, mVideoSize.height, &goldenFrame);
++        if (r == 2) { releaseOneRecordingFrame(data); return; }
++        if (r == 1) { releaseOneRecordingFrame(data); dataCallbackTimestamp(timestampUs, msgType, goldenFrame); return; }
++    }
++
++
+     ALOGV("dataCallbackTimestamp: timestamp %lld us", (long long)timestampUs);
+     Mutex::Autolock autoLock(mLock);
+ 
+diff --git a/media/libstagefright/MediaCodecSource.cpp b/media/libstagefright/MediaCodecSource.cpp
+index c6ae159..b97edfb 100644
+--- a/media/libstagefright/MediaCodecSource.cpp
++++ b/media/libstagefright/MediaCodecSource.cpp
+@@ -731,6 +731,13 @@ status_t MediaCodecSource::feedEncoderInputBuffers() {
+ 
+             size = mbuf->size();
+ 
++            { // GOLDEN_CLAMP
++                static int golden_logged = 0;
++                if (size > inbuf->capacity()) {
++                    if (golden_logged++ < 3) ALOGW("GOLDEN_CLAMP frame %zu > encoder buffer %zu", (size_t) size, (size_t) inbuf->capacity());
++                    size = inbuf->capacity();
++                }
++            }
+             memcpy(inbuf->data(), mbuf->data(), size);
+ 
+             if (mIsVideo) {

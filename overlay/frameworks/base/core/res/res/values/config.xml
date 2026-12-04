@@ -166,5 +166,7 @@
         <item>0</item> <!-- (10000 - 16000) Sunlight outdoor -->
     </integer-array>
 
+    <!-- GOLDEN_R_LMK: start closing cached apps ~60 MB earlier (top level) -->
+    <integer name="config_lowMemoryKillerMinFreeKbytesAdjust">61440</integer>
 </resources>
 

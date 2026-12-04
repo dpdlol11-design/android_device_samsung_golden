@@ -1,0 +1,52 @@
+diff --git a/audio/common/all-versions/default/service/android.hardware.audio.service.rc b/audio/common/all-versions/default/service/android.hardware.audio.service.rc
+index 45fef9a..739da17 100644
+--- a/audio/common/all-versions/default/service/android.hardware.audio.service.rc
++++ b/audio/common/all-versions/default/service/android.hardware.audio.service.rc
+@@ -2,7 +2,8 @@ service vendor.audio-hal /vendor/bin/hw/android.hardware.audio.service
+     class hal
+     user audioserver
+     # media gid needed for /dev/fm (radio) and for /data/misc/media (tee)
+-    group audio camera drmrpc inet media mediadrm net_bt net_bt_admin net_bw_acct wakelock context_hub
++    group audio camera drmrpc inet media mediadrm net_bt net_bt_admin net_bw_acct wakelock context_hub system
++    # GOLDEN_R_ADMGROUP: reach the ST-Ericsson ADM socket (root:system)
+     capabilities BLOCK_SUSPEND
+     ioprio rt 4
+     task_profiles ProcessCapacityHigh HighPerformance
+diff --git a/power/1.0/default/Power.cpp b/power/1.0/default/Power.cpp
+index 51f87f5..280fcbd 100644
+--- a/power/1.0/default/Power.cpp
++++ b/power/1.0/default/Power.cpp
+@@ -35,7 +35,7 @@ Power::Power(power_module_t *module) : mModule(module) {
+ }
+ 
+ Power::~Power() {
+-    delete(mModule);
++    /* GOLDEN_R_POWER: mModule is the HAL module struct, not heap memory */
+ }
+ 
+ // Methods from ::android::hardware::power::V1_0::IPower follow.
+diff --git a/sensors/1.0/default/Sensors.cpp b/sensors/1.0/default/Sensors.cpp
+index 1100dd6..40f8862 100644
+--- a/sensors/1.0/default/Sensors.cpp
++++ b/sensors/1.0/default/Sensors.cpp
+@@ -14,6 +14,7 @@
+  * limitations under the License.
+  */
+ 
++#include <errno.h>
+ #include "Sensors.h"
+ #include "convert.h"
+ #include "multihal.h"
+@@ -188,9 +189,11 @@ Return<void> Sensors::poll(int32_t maxCount, poll_cb _hidl_cb) {
+         } else {
+             int bufferSize = maxCount <= kPollMaxBufferSize ? maxCount : kPollMaxBufferSize;
+             data.reset(new sensors_event_t[bufferSize]);
+-            err = mSensorDevice->poll(
++            do {  // GOLDEN_R_EINTR: old sensor driver - retry interrupted waits
++                err = mSensorDevice->poll(
+                     reinterpret_cast<sensors_poll_device_t *>(mSensorDevice),
+                     data.get(), bufferSize);
++            } while (err == -EINTR);
+         }
+     }
+ 

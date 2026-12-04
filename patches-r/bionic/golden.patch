@@ -1,0 +1,13 @@
+diff --git a/linker/linker.cpp b/linker/linker.cpp
+index c87118b..bab212d 100644
+--- a/linker/linker.cpp
++++ b/linker/linker.cpp
+@@ -3329,7 +3329,7 @@ bool soinfo::link_image(const SymbolLookupList& lookup_list, soinfo* local_group
+   if (has_text_relocations) {
+     // Fail if app is targeting M or above.
+     int app_target_api_level = get_application_target_sdk_version();
+-    if (app_target_api_level >= 23) {
++    if (false && (app_target_api_level >= 23)) {  // GOLDEN_R_TEXTREL: allow old blobs
+       DL_ERR_AND_LOG("\"%s\" has text relocations (https://android.googlesource.com/platform/"
+                      "bionic/+/master/android-changes-for-ndk-developers.md#Text-Relocations-"
+                      "Enforced-for-API-level-23)", get_realpath());

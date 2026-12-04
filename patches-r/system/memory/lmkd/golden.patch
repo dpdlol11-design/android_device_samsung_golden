@@ -1,0 +1,18 @@
+diff --git a/lmkd.cpp b/lmkd.cpp
+index 3515fdb..b118710 100644
+--- a/lmkd.cpp
++++ b/lmkd.cpp
+@@ -719,6 +719,13 @@ static ssize_t ctrl_data_read(int dsock_idx, char* buf, size_t bufsz, struct ucr
+         cmsg = CMSG_NXTHDR(&hdr, cmsg);
+     }
+ 
++    /* GOLDEN_R_LMKCRED: 3.0 kernel sends no SCM_CREDENTIALS - use SO_PEERCRED */
++    struct ucred golden_cred;
++    if (cred == NULL) {
++        socklen_t golden_len = sizeof(golden_cred);
++        if (getsockopt(data_sock[dsock_idx].sock, SOL_SOCKET, SO_PEERCRED,
++                       &golden_cred, &golden_len) == 0) cred = &golden_cred;
++    }
+     if (cred == NULL) {
+         ALOGE("Failed to retrieve sender credentials");
+         /* Close the connection */
