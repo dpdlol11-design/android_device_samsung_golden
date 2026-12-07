@@ -1,0 +1,113 @@
+diff --git a/res/values/golden_strings.xml b/res/values/golden_strings.xml
+new file mode 100644
+index 0000000..421143d
+--- /dev/null
++++ b/res/values/golden_strings.xml
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- GOLDEN_R_REFRESH: Galaxy S3 mini display refresh rate -->
++<resources>
++    <string name="golden_refresh_rate_title" translatable="false">Display refresh rate</string>
++    <string-array name="golden_refresh_rate_entries" translatable="false">
++        <item>60 Hz (default)</item>
++        <item>65 Hz (slightly smoother, heavier for games)</item>
++    </string-array>
++    <string-array name="golden_refresh_rate_values" translatable="false">
++        <item>60</item>
++        <item>65</item>
++    </string-array>
++</resources>
+diff --git a/res/xml/development_settings.xml b/res/xml/development_settings.xml
+index 66fbab1..0b2eaf0 100644
+--- a/res/xml/development_settings.xml
++++ b/res/xml/development_settings.xml
+@@ -258,6 +258,13 @@
+             android:title="@string/show_refresh_rate"
+             android:summary="@string/show_refresh_rate_summary" />
+ 
++        <!-- GOLDEN_R_REFRESH -->
++        <ListPreference
++            android:key="golden_refresh_rate"
++            android:title="@string/golden_refresh_rate_title"
++            android:entries="@array/golden_refresh_rate_entries"
++            android:entryValues="@array/golden_refresh_rate_values" />
++
+         <SwitchPreference
+             android:key="overlay_settings"
+             android:title="@string/overlay_settings_title"
+diff --git a/src/com/android/settings/connecteddevice/usb/UsbDetailsFunctionsController.java b/src/com/android/settings/connecteddevice/usb/UsbDetailsFunctionsController.java
+index 99e9d50..6f813b0 100644
+--- a/src/com/android/settings/connecteddevice/usb/UsbDetailsFunctionsController.java
++++ b/src/com/android/settings/connecteddevice/usb/UsbDetailsFunctionsController.java
+@@ -96,7 +96,7 @@ public class UsbDetailsFunctionsController extends UsbDetailsController
+             Log.d(TAG, "refresh() connected : " + connected + ", functions : " + functions
+                     + ", powerRole : " + powerRole + ", dataRole : " + dataRole);
+         }
+-        if (!connected || dataRole != DATA_ROLE_DEVICE) {
++        if (!connected || (dataRole != DATA_ROLE_DEVICE && dataRole != android.hardware.usb.UsbPortStatus.DATA_ROLE_NONE /* GOLDEN_R_USBROLE */)) {
+             mProfilesContainer.setEnabled(false);
+         } else {
+             // Functions are only available in device mode
+diff --git a/src/com/android/settings/development/DevelopmentSettingsDashboardFragment.java b/src/com/android/settings/development/DevelopmentSettingsDashboardFragment.java
+index c32674f..ac06cec 100644
+--- a/src/com/android/settings/development/DevelopmentSettingsDashboardFragment.java
++++ b/src/com/android/settings/development/DevelopmentSettingsDashboardFragment.java
+@@ -527,6 +527,7 @@ public class DevelopmentSettingsDashboardFragment extends RestrictedDashboardFra
+         controllers.add(new ShowSurfaceUpdatesPreferenceController(context));
+         controllers.add(new ShowLayoutBoundsPreferenceController(context));
+         controllers.add(new ShowRefreshRatePreferenceController(context));
++        controllers.add(new GoldenRefreshRatePreferenceController(context)); // GOLDEN_R_REFRESH
+         controllers.add(new RtlLayoutPreferenceController(context));
+         controllers.add(new WindowAnimationScalePreferenceController(context));
+         controllers.add(new EmulateDisplayCutoutPreferenceController(context));
+diff --git a/src/com/android/settings/development/GoldenRefreshRatePreferenceController.java b/src/com/android/settings/development/GoldenRefreshRatePreferenceController.java
+new file mode 100644
+index 0000000..3d4837e
+--- /dev/null
++++ b/src/com/android/settings/development/GoldenRefreshRatePreferenceController.java
+@@ -0,0 +1,45 @@
++/* GOLDEN_R_REFRESH: Galaxy S3 mini - display refresh rate 60/65 Hz (applied after restart) */
++package com.android.settings.development;
++
++import android.content.Context;
++import android.os.SystemProperties;
++import android.widget.Toast;
++
++import androidx.preference.ListPreference;
++import androidx.preference.Preference;
++
++import com.android.settings.core.PreferenceControllerMixin;
++import com.android.settingslib.development.DeveloperOptionsPreferenceController;
++
++public class GoldenRefreshRatePreferenceController extends DeveloperOptionsPreferenceController
++        implements Preference.OnPreferenceChangeListener, PreferenceControllerMixin {
++
++    private static final String KEY = "golden_refresh_rate";
++    private static final String PROP = "persist.golden.refresh_hz";
++
++    public GoldenRefreshRatePreferenceController(Context context) {
++        super(context);
++    }
++
++    @Override
++    public String getPreferenceKey() {
++        return KEY;
++    }
++
++    @Override
++    public boolean onPreferenceChange(Preference preference, Object newValue) {
++        SystemProperties.set(PROP, newValue.toString());
++        updateState(preference);
++        Toast.makeText(mContext, "Restart the phone to apply", Toast.LENGTH_LONG).show();
++        return true;
++    }
++
++    @Override
++    public void updateState(Preference preference) {
++        final ListPreference list = (ListPreference) preference;
++        final String value = SystemProperties.get(PROP, "60");
++        list.setValue(value);
++        final CharSequence entry = list.getEntry();
++        list.setSummary((entry != null ? entry : value + " Hz") + " - applies after a restart");
++    }
++}

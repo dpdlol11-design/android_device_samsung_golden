@@ -610,3 +610,18 @@ on post-fs
     chmod 0755 /sys/kernel/debug
     chmod 0755 /sys/kernel/debug/tracing
     chmod 0222 /sys/kernel/debug/tracing/trace_marker
+
+# GOLDEN_R_SENSPERM: let the sensor helper switch the motion/compass/proximity sensors
+service golden_sensperm /system/bin/sh /system/etc/golden_sensperm.sh
+    user root
+    group root
+    disabled
+    oneshot
+
+on boot
+    start golden_sensperm
+
+# GOLDEN_R_REFRESH: the display service may set the panel refresh rate
+on boot
+    chown system system /sys/module/mcde/parameters/golden_refresh_hz
+    chmod 0664 /sys/module/mcde/parameters/golden_refresh_hz

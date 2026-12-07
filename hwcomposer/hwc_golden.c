@@ -9,6 +9,10 @@
  */
 #define LOG_TAG "hwc_golden"
 
+#include <cutils/properties.h> /* GOLDEN_R_HWVSYNC */
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <linux/fb.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -58,12 +62,46 @@ static void *vsync_loop(void *arg)
         pthread_mutex_unlock(&ctx->lock);
 
         int64_t now = now_ns();
-        next += ctx->period_ns;
-        if (next < now)   /* fell behind (e.g. after being disabled): re-align */
-            next = now + ctx->period_ns - (now - next) % ctx->period_ns;
-        struct timespec ts = { (time_t)(next / 1000000000LL), (long)(next % 1000000000LL) };
-        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR)
-            ;
+        int golden_hw = 0;                       /* GOLDEN_R_HWVSYNC */
+        {
+            static int g_fd = -1, g_cnt = 0, g_on = 0, g_bad = 0, g_hwn = 0;
+            static int64_t g_rest_until = 0, g_last = 0, g_sum = 0;
+            if (g_cnt++ % 60 == 0)
+                g_on = property_get_bool("persist.golden.hwvsync", false);
+            if (g_on && now >= g_rest_until) {
+                if (g_fd < 0) g_fd = open("/dev/graphics/fb0", O_RDWR | O_CLOEXEC);
+                int zero = 0;
+                if (g_fd >= 0 && ioctl(g_fd, FBIO_WAITFORVSYNC, &zero) == 0) {
+                    int64_t t = now_ns();
+                    if (t - now > 1000000 && t - now < 2 * ctx->period_ns) {
+                        golden_hw = 1;
+                        next = t;
+                        if (g_last && t - g_last < 3 * ctx->period_ns) { g_sum += t - g_last; g_hwn++; }
+                        g_last = t;
+                    }
+                }
+                if (!golden_hw) {
+                    g_last = 0;
+                    if (++g_bad >= 3) { g_bad = 0; g_rest_until = now_ns() + 2000000000LL; }
+                } else {
+                    g_bad = 0;
+                }
+                if (g_hwn >= 300) {
+                    ALOGI("hw vsync: panel period %lld ns (%.2f Hz)", (long long)(g_sum / g_hwn),
+                          1e9 / (double)(g_sum / g_hwn));
+                    g_hwn = 0; g_sum = 0;
+                }
+            }
+        }
+        if (!golden_hw) {
+            now = now_ns();
+            next += ctx->period_ns;
+            if (next < now)   /* fell behind (e.g. after being disabled): re-align */
+                next = now + ctx->period_ns - (now - next) % ctx->period_ns;
+            struct timespec ts = { (time_t)(next / 1000000000LL), (long)(next % 1000000000LL) };
+            while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR)
+                ;
+        }
 
         pthread_mutex_lock(&ctx->lock);
         if (ctx->vsync_enabled && ctx->procs && ctx->procs->vsync) {
@@ -275,6 +313,38 @@ static int hwc_device_open(const struct hw_module_t *module, const char *name,
 
     float fps = ctx->fb->fps > 1.0f ? ctx->fb->fps : 60.0f;
     ctx->period_ns = (int64_t)(1000000000.0f / fps);
+    { /* GOLDEN_R_REFRESH: Developer options "Display refresh rate" (persist.golden.refresh_hz) */
+        int hz = property_get_int32("persist.golden.refresh_hz", 60);
+        if (hz == 65) {
+            int pf = open("/sys/module/mcde/parameters/golden_refresh_hz", O_WRONLY | O_CLOEXEC);
+            if (pf >= 0) { write(pf, "65", 2); close(pf); }
+            int fd = open("/dev/graphics/fb0", O_RDWR | O_CLOEXEC);
+            if (fd >= 0) {
+                struct fb_var_screeninfo v;
+                if (ioctl(fd, FBIOGET_VSCREENINFO, &v) == 0) {
+                    ALOGI("refresh 65 Hz: pixclock %u ps -> %u ps", v.pixclock,
+                          (unsigned)((unsigned long long)v.pixclock * 60 / 65));
+                    v.pixclock = (unsigned)((unsigned long long)v.pixclock * 60 / 65); /* GOLDEN_R_REFRESH2 */
+                    v.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
+                    if (ioctl(fd, FBIOPUT_VSCREENINFO, &v) != 0)
+                        ALOGE("refresh 65 Hz: FBIOPUT_VSCREENINFO failed: %s", strerror(errno));
+                }
+                close(fd);
+            }
+            ctx->period_ns = 15455000; /* measured panel rate at "65 Hz": 64.7 Hz */
+            ALOGI("display refresh rate: 65 Hz (panel ~64.7 Hz)");
+        }
+    }
+    { /* GOLDEN_R_VSYNCHZ: match the panel's real refresh rate (persist.golden.vsync_hz) */
+        char golden_hz[PROPERTY_VALUE_MAX];
+        if (property_get("persist.golden.vsync_hz", golden_hz, "") > 0) {
+            double hz = atof(golden_hz);
+            if (hz >= 40.0 && hz <= 75.0) {
+                ctx->period_ns = (int64_t)(1000000000.0 / hz);
+                ALOGI("vsync rate from persist.golden.vsync_hz: %.2f Hz (%lld ns)", hz, (long long)ctx->period_ns);
+            }
+        }
+    }
 
     pthread_mutex_init(&ctx->lock, NULL);
     pthread_cond_init(&ctx->cond, NULL);

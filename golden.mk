@@ -509,3 +509,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.radio.noril=yes \
     ro.audio.flinger_standbytime_ms=10000
+
+# GOLDEN_R_SENSPERM: sensor on/off file permissions
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/etc/golden_sensperm.sh:system/etc/golden_sensperm.sh
