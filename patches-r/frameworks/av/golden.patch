@@ -200,3 +200,34 @@ index c6ae159..b97edfb 100644
              memcpy(inbuf->data(), mbuf->data(), size);
  
              if (mIsVideo) {
+diff --git a/media/libstagefright/colorconversion/SoftwareRenderer.cpp b/media/libstagefright/colorconversion/SoftwareRenderer.cpp
+index 4711315..3cbe643 100644
+--- a/media/libstagefright/colorconversion/SoftwareRenderer.cpp
++++ b/media/libstagefright/colorconversion/SoftwareRenderer.cpp
+@@ -281,9 +281,24 @@ std::list<FrameRenderTracker::Info> SoftwareRenderer::render(
+          mColorFormat == OMX_COLOR_FormatYUV420SemiPlanar ||
+          mColorFormat == OMX_TI_COLOR_FormatYUV420PackedSemiPlanar ||
+          mColorFormat == OMX_COLOR_FormatYUV420Planar16)) {
+-        CHECK_EQ(0, mapper.lockYCbCr(buf->handle,
++        if (mapper.lockYCbCr(buf->handle,
+                 GRALLOC_USAGE_SW_READ_NEVER | GRALLOC_USAGE_SW_WRITE_RARELY,
+-                bounds, &ycbcr));
++                bounds, &ycbcr) != 0) {
++            // GOLDEN_R_YV12LOCK: the U8500 gralloc has no lock_ycbcr. Lock the buffer
++            // normally and describe the standard YV12 layout ourselves (as Android 9 did).
++            void *golden_dst = NULL;
++            CHECK_EQ(0, mapper.lock(buf->handle,
++                    GRALLOC_USAGE_SW_READ_NEVER | GRALLOC_USAGE_SW_WRITE_RARELY,
++                    bounds, &golden_dst));
++            size_t golden_ystride = buf->stride;
++            size_t golden_cstride = ((buf->stride / 2) + 15) & ~15;
++            ycbcr.y = golden_dst;
++            ycbcr.cr = (uint8_t *)golden_dst + golden_ystride * buf->height;
++            ycbcr.cb = (uint8_t *)ycbcr.cr + golden_cstride * (buf->height / 2);
++            ycbcr.ystride = golden_ystride;
++            ycbcr.cstride = golden_cstride;
++            ycbcr.chroma_step = 1;
++        }
+     } else {
+         CHECK_EQ(0, mapper.lock(buf->handle,
+                 GRALLOC_USAGE_SW_READ_NEVER | GRALLOC_USAGE_SW_WRITE_RARELY,

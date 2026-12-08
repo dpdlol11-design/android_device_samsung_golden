@@ -103,11 +103,12 @@
              channels="1" />
     </EncoderProfile>
 
+    <!-- GOLDEN_R_HIGH800: default = screen size, records at full 30 fps -->
     <EncoderProfile quality="high" fileFormat="mp4" duration="30">
       <Video codec="h264"
-             bitRate="12000000"
-             width="1280"
-             height="720"
+             bitRate="4000000"
+             width="800"
+             height="480"
              frameRate="30" />
 
       <Audio codec="aac"

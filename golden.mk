@@ -513,3 +513,18 @@ PRODUCT_PROPERTY_OVERRIDES += \
 # GOLDEN_R_SENSPERM: sensor on/off file permissions
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/etc/golden_sensperm.sh:system/etc/golden_sensperm.sh
+
+# GOLDEN_R_CAMPROVIDER: the camera provider service (loads the legacy HAL1 camera)
+# (round 85: provider runs inside the media server instead - service removed)
+
+# GOLDEN_R_MEDIAPROFILES: Android 11 reads the recording profiles from this name
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/etc/media_profiles.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_profiles_V1_0.xml
+
+# GOLDEN_R_CAMLOGS: the ST camera driver logs ~100 debug lines per second - keep warnings only
+PRODUCT_PROPERTY_OVERRIDES += \
+    log.tag.CameraHal=W \
+    log.tag.OSI-Trace=W \
+    log.tag.CameraParams=W \
+    log.tag.CameraWrapper=W \
+    log.tag.MMHWBuffer=W
