@@ -458,7 +458,7 @@ PRODUCT_PACKAGES += \
 
 # GOLDEN_R_NOJIT: ART JIT needs memfd_create (Linux 3.17+)
 PRODUCT_PROPERTY_OVERRIDES += \
-    dalvik.vm.usejit=false
+    dalvik.vm.usejit=true
 
 # GOLDEN_R_C2BLOB: no ION on this kernel - Codec2 uses gralloc blob buffers
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -528,3 +528,11 @@ PRODUCT_PROPERTY_OVERRIDES += \
     log.tag.CameraParams=W \
     log.tag.CameraWrapper=W \
     log.tag.MMHWBuffer=W
+
+# GOLDEN_R_LIGHTIMPL: Android 11 needs this to talk to lights.montblanc.so (brightness)
+PRODUCT_PACKAGES += \
+    android.hardware.light@2.0-impl
+
+# GOLDEN_R_JIT: JIT works on the 3.0 kernel (ART falls back to ashmem / plain memory without memfd)
+PRODUCT_PROPERTY_OVERRIDES += \
+    dalvik.vm.usejit=true
